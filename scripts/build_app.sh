@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build dist/GoveeColor.app in a clean virtualenv.
+#   ./scripts/build_app.sh            build
+#   ./scripts/build_app.sh --install  build and copy to /Applications
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+PYTHON="${PYTHON:-python3}"
+BUILD_VENV=".build-venv"
+
+if [ ! -x "$BUILD_VENV/bin/python" ]; then
+  "$PYTHON" -m venv "$BUILD_VENV"
+fi
+"$BUILD_VENV/bin/pip" install -q --upgrade pip
+"$BUILD_VENV/bin/pip" install -q -r requirements.txt py2app
+
+rm -rf build dist
+"$BUILD_VENV/bin/python" setup.py py2app
+
+# Ad-hoc sign so macOS remembers the Bluetooth / Screen Recording permissions you grant.
+codesign --force --deep --sign - dist/GoveeColor.app
+
+echo
+echo "Built dist/GoveeColor.app"
+if [ "${1:-}" = "--install" ]; then
+  rm -rf /Applications/GoveeColor.app
+  cp -R dist/GoveeColor.app /Applications/
+  echo "Installed to /Applications/GoveeColor.app"
+fi

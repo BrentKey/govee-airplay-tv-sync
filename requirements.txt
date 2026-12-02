@@ -1,0 +1,7 @@
+numpy
+bleak
+rumps
+pyobjc-framework-ScreenCaptureKit
+pyobjc-framework-Quartz
+pyobjc-framework-CoreMedia
+pyobjc-framework-Cocoa

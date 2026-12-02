@@ -1,0 +1,188 @@
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="GoveeColor icon">
+</p>
+
+<h1 align="center">GoveeColor</h1>
+
+<p align="center">
+  Ambient TV lighting for Govee light strips, driven by your Mac.<br>
+  No camera. No cloud. A menu bar app that reads the edges of what's playing and paints your lights to match.
+</p>
+
+---
+
+Govee's TV backlight kits use a camera pointed at the screen to pick colors, which is hard to
+calibrate and often wrong. GoveeColor skips the camera: if your Mac sends video to the TV
+(e.g. AirPlay to an Apple TV as an extended display), it already knows exactly what's on screen.
+
+- **Sync with TV:** samples the edges of the TV display ~30 times a second and streams the colors to the strip
+- **Solid colors:** candlelight, warm/soft/cool white, a palette of colors, or any custom color
+- **Effects:** Aurora, Ocean, Sunset, Fireplace, Rainbow, Color Cycle, Breathe
+- **Live controls** in the menu: brightness, smoothness, blur, saturation, sync delay, effect speed
+- **Talks to the light directly** over Bluetooth (or LAN for models with "LAN Control")
+- Handles widescreen black bars, reconnects on its own, turns the strip off when you quit mid-sync
+
+## How it works
+
+```
+Mac ──AirPlay (extended display)──▶ Apple TV ──HDMI──▶ TV
+ │
+ └─ ScreenCaptureKit: a tiny 160px-wide copy of the TV display, 30 fps (scaled on the GPU)
+      → per-LED edge zones (black bars trimmed)
+      → saturation / gamma → blur → smoothing → sync delay
+      → Bluetooth LE: one packet per group of same-colored segments ──▶ Govee light
+        (or LAN: UDP "razer" per-segment frames)
+```
+
+The strip is modeled at LED resolution (e.g. 18 + 36 + 18 + 36 LEDs) and averaged down to the
+segments the light accepts (15 on the H6199 over Bluetooth). Bluetooth packets set one color on a
+group of segments, so each frame sends only what changed, biggest changes first.
+
+## Requirements
+
+- macOS 13 (Ventura) or later
+- Python 3.10+ to build (tested with 3.14)
+- A Govee strip that accepts Bluetooth segment commands (tested: **H6199** DreamView T1), or one with **LAN Control**
+- The TV showing a Mac display, e.g. AirPlay to an Apple TV set to **Use as Separate Display**
+
+> Copy-protected video (Netflix, Disney+, Apple TV+) is blacked out in screen captures by macOS,
+> so sync works with local files (VLC, IINA, QuickTime), YouTube in a browser, etc.
+
+## Install
+
+```bash
+git clone https://github.com/<your-username>/goveeColor.git
+cd goveeColor
+./scripts/build_app.sh --install      # builds dist/GoveeColor.app and copies it to /Applications
+open /Applications/GoveeColor.app
+```
+
+The build script makes its own virtualenv (`.build-venv`), installs the dependencies and
+[py2app](https://py2app.readthedocs.io), builds the app and ad-hoc signs it.
+
+### First launch
+
+1. **Close the Govee Home app on your phone.** The light accepts one Bluetooth connection at a time.
+2. Allow **Bluetooth** when macOS asks.
+3. Choose **Sync with TV**. macOS asks for **Screen & System Audio Recording**: allow it in
+   System Settings, then quit and reopen GoveeColor (macOS requires a relaunch).
+4. Look for the TV icon in the menu bar. The first line of the menu shows the connection status.
+
+Turn on **Launch at Login** in the menu to have it start with your Mac.
+
+## The menu
+
+| Item | What it does |
+|---|---|
+| **Sync with TV** | Follow the TV display's edges. |
+| **Solid Color** | Presets, or **Custom Color...** for the macOS color picker (live preview as you drag). |
+| **Effects** | Ambient animations. **Speed** slider at the bottom. **Breathe** pulses your current solid color. |
+| **Off** | Turns the strip off. |
+| **Brightness** | Overall brightness for every mode. |
+| **Smoothness** | How gently colors fade. Low = snappy, high = slow and calm. |
+| **Blur** | Blends neighboring areas. 0% = sharp regions, 100% = the whole strip one color. |
+| **Sync Settings → Saturation** | Punch up (or tone down) colors taken from the screen. |
+| **Sync Settings → Delay** | AirPlay shows video a little after the Mac does. If the lights change *before* the TV, raise this (100–300 ms is typical). |
+| **Sync Settings → Sample Area** | How far into the picture each zone looks. Wider = calmer, more averaged colors. |
+| **Sync Settings → Ignore Black Bars** | Skips letterbox/pillarbox bars so the top and bottom lights aren't dark during widescreen movies. |
+| **Sync Settings → TV Display** | Which display to follow. Automatic = the first non-built-in display. |
+| **Reconnect Light** | Drop and re-open the Bluetooth connection. |
+| **Open Settings File** | Opens `config.json` for the settings that aren't in the menu. |
+
+Settings are saved to `~/Library/Application Support/GoveeColor/config.json` and the app resumes
+the last mode on launch.
+
+## Setting up your strip
+
+The defaults match an H6199 behind a TV: the strip starts at the **bottom-left** corner (seen from
+the front), runs up the left side, across the top, down the right side and back along the bottom,
+with 18 / 36 / 18 / 36 LEDs per side. If yours differs, edit `layout` in the settings file:
+
+```json
+"layout": { "start": "bottom-left", "clockwise": true, "left": 18, "top": 36, "right": 18, "bottom": 36 }
+```
+
+Then check it with the command-line tools below (`sides` paints each side its own color).
+
+## Command-line tools
+
+Run these from the repo with any Python environment that has `requirements.txt` installed:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m goveecolor discover    # find your light, save it to the settings
+.venv/bin/python -m goveecolor test        # check which color commands your light accepts
+.venv/bin/python -m goveecolor sides       # left/top/right/bottom = red/green/blue/magenta
+.venv/bin/python -m goveecolor map         # segments in 4 repeating colors, to count them
+.venv/bin/python -m goveecolor swatches    # reference colors, to tune white_balance
+.venv/bin/python -m goveecolor displays    # list displays
+.venv/bin/python -m goveecolor run         # run without the menu bar (Ctrl-C to stop)
+.venv/bin/python -m goveecolor preview     # sync without a light; colors print in the terminal
+.venv/bin/python app.py                    # run the menu bar app from source
+```
+
+When run from a terminal, the *terminal app* needs the Bluetooth and Screen Recording permissions.
+
+## Settings reference
+
+Everything in `config.json` (the menu covers the common ones):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mode` | `"sync"` | `sync`, `color`, `effect` or `off` |
+| `color` | warm white | Solid color as `[R, G, B]` |
+| `effect` / `effect_speed` | `aurora` / `1.0` | Effect name and speed multiplier |
+| `brightness` | `1.0` | 0 to 1 |
+| `smoothing` | `0.35` | 0 (instant) to 0.95 (very slow fades) |
+| `blur` | `0.15` | 0 (sharp) to 1 (one color) |
+| `saturation` | `1.25` | Sync: color boost |
+| `gamma` | `1.6` | Sync: higher = darker midtones (LEDs otherwise look too bright) |
+| `min_level` | `6` | Sync: zones darker than this (0-255) turn off |
+| `white_balance` | `[1, 1, 1]` | R/G/B multipliers so LED colors match the screen (lower G if orange looks yellow) |
+| `delay_ms` | `0` | Sync: hold colors back to line up with AirPlay's latency |
+| `edge_depth` | `0.12` | Sync: fraction of the picture each edge zone samples |
+| `skip_letterbox` | `true` | Sync: ignore black bars |
+| `display` | `""` | Display name to follow; blank = first non-main display |
+| `layout` | see above | Strip start corner, direction and LEDs per side |
+| `transport` | `"ble"` | `ble` or `lan` |
+| `ble_name` | `""` | Bluetooth name/address of the light; blank = first Govee light found |
+| `ble_segments` | `15` | Segments the light accepts over Bluetooth |
+| `ble_color_mode` | `"segments"` | `segments` (per-segment), or `02` / `0d` for single-color-only models |
+| `ble_packets_per_sec` | `40` | Bluetooth send budget; lower if the light stutters |
+| `ble_group_tolerance` | `18` | Segments with colors this close share one packet |
+| `device_ip` | `""` | LAN: the light's IP (`discover` fills it in) |
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| *Light not found* | Fully close the Govee phone app (it holds the Bluetooth link). Stay within ~10 m. Try **Reconnect Light**. |
+| *Screen Recording permission needed* | System Settings → Privacy & Security → Screen & System Audio Recording → enable GoveeColor, then quit and reopen it. |
+| *TV display isn't connected* | Start AirPlay to the Apple TV and pick **Use as Separate Display**. |
+| Lights go black with streaming services | macOS hides DRM-protected video from capture. Use a solid color or an effect. |
+| Lights run ahead of the picture | Raise **Delay** in Sync Settings. |
+| Flickery during fast scenes | Raise **Smoothness** and/or **Blur**, or pick a wider **Sample Area**. |
+| Colors are a bit off | Run `python -m goveecolor swatches` and adjust `white_balance`. |
+
+## Devices
+
+| Model | Status |
+|---|---|
+| H6199 (DreamView T1) | Tested over Bluetooth: 15 segments, `segments` color mode |
+| Other Govee strips | Probably work if `python -m goveecolor test` shows steps 3–5. Reports welcome! |
+| Models with LAN Control | Supported via `"transport": "lan"` (per-segment "razer" protocol); less tested |
+
+Protocol notes are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Credits
+
+The Govee protocols are undocumented and were reverse-engineered by the community. This project
+leans on the work of [homebridge-govee](https://github.com/homebridge-plugins/homebridge-govee),
+[lasswellt/govee-homeassistant](https://github.com/lasswellt/govee-homeassistant),
+[LumiSync](https://github.com/Minlor/LumiSync) and the OpenRGB Govee effort.
+
+GoveeColor is an independent project and is not affiliated with or endorsed by Govee.
+
+## License
+
+[MIT](LICENSE)
