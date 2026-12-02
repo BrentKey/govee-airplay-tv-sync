@@ -15,7 +15,13 @@ fi
 "$BUILD_VENV/bin/pip" install -q -r requirements.txt py2app
 
 rm -rf build dist
-"$BUILD_VENV/bin/python" setup.py py2app
+echo "Building GoveeColor.app (log: build/py2app.log)..."
+mkdir -p build
+if ! "$BUILD_VENV/bin/python" setup.py py2app > build/py2app.log 2>&1; then
+  tail -40 build/py2app.log
+  echo "Build failed. Full log: build/py2app.log"
+  exit 1
+fi
 
 # Sign with the local certificate (see scripts/create_signing_cert.sh) so macOS keeps the
 # Bluetooth / Screen Recording permissions across rebuilds. Falls back to ad-hoc signing,
