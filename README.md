@@ -14,6 +14,8 @@
 Govee's TV backlight kits use a camera pointed at the screen to pick colors, which is hard to
 calibrate and often wrong. GoveeColor skips the camera: if your Mac sends video to the TV
 (e.g. AirPlay to an Apple TV as an extended display), it already knows exactly what's on screen.
+It reads the edges of that display about 30 times a second and sends matching colors straight to
+the light strip behind the TV over Bluetooth, while you keep using your Mac's own screen normally.
 
 - **Sync with TV:** samples the edges of the TV display ~30 times a second and streams the colors to the strip
 - **Solid colors:** candlelight, warm/soft/cool white, a palette of colors, or any custom color
@@ -39,21 +41,33 @@ The strip is modeled at LED resolution (e.g. 18 + 36 + 18 + 36 LEDs) and average
 segments the light accepts (15 on the H6199 over Bluetooth). Bluetooth packets set one color on a
 group of segments, so each frame sends only what changed, biggest changes first.
 
-## Requirements
+## What you need
 
-- macOS 13 (Ventura) or later
-- Python 3.10+ to build (tested with 3.14)
-- A Govee strip that accepts Bluetooth segment commands (tested: **H6199** DreamView T1), or one with **LAN Control**
-- The TV showing a Mac display, e.g. AirPlay to an Apple TV set to **Use as Separate Display**
+| | |
+|---|---|
+| **Mac** | macOS 13 (Ventura) or later with Bluetooth. Apple silicon or Intel. Developed on macOS 15 (Sequoia). |
+| **Govee light** | A Govee TV backlight / LED strip that can be controlled over Bluetooth. Tested with the **H6199** (DreamView T1 TV Backlight). The kit's camera isn't used and can stay unplugged. Other models: see [Devices](#devices). |
+| **TV connection** | The TV must be showing a **display of your Mac**. Any of these work: AirPlay to an **Apple TV** (what this was built for), AirPlay to a smart TV that supports AirPlay, or an **HDMI cable** from the Mac. Use it as a *separate* (extended) display so your Mac screen stays free. |
+| **What you play** | Anything the Mac shows on that display: VLC, IINA, QuickTime, YouTube in a browser, games, etc. |
+| **To build** | Python 3.10 or newer (tested with 3.14). macOS doesn't include a recent Python: install one from [python.org](https://www.python.org/downloads/macos/) or with `brew install python`. |
 
-> Copy-protected video (Netflix, Disney+, Apple TV+) is blacked out in screen captures by macOS,
-> so sync works with local files (VLC, IINA, QuickTime), YouTube in a browser, etc.
+### What it can't sync
+
+- **Apps running on the Apple TV / smart TV itself** (its own Netflix, YouTube, etc. apps). The Mac never sees that video; only what your Mac sends to the TV can be synced.
+- **Copy-protected streams played on the Mac** (Netflix, Disney+, Apple TV+, etc.). macOS blacks these out in screen captures, so the lights would go dark. Use a solid color or an effect for those.
+
+### Setting up AirPlay as a separate display
+
+1. Click **Control Center** in the Mac's menu bar → **Screen Mirroring** → pick your Apple TV.
+2. Choose **Use As Separate Display** (or, in System Settings → Displays, set the Apple TV display
+   to **Extended display** rather than mirroring).
+3. Drag your video player window onto the TV display and make it full screen there.
 
 ## Install
 
 ```bash
-git clone https://github.com/<your-username>/goveeColor.git
-cd goveeColor
+git clone https://github.com/BrentKey/govee-airplay-tv-sync.git
+cd govee-airplay-tv-sync
 ./scripts/create_signing_cert.sh      # once: a local signing certificate (see below)
 ./scripts/build_app.sh --install      # builds dist/GoveeColor.app and copies it to /Applications
 open /Applications/GoveeColor.app
@@ -70,6 +84,7 @@ rebuilding keeps your permissions. Without it, builds are signed ad-hoc and each
 ### First launch
 
 1. **Close the Govee Home app on your phone.** The light accepts one Bluetooth connection at a time.
+   GoveeColor finds the light on its own; there's nothing to pair in System Settings.
 2. Allow **Bluetooth** when macOS asks.
 3. Choose **Sync with TV**. macOS asks for **Screen & System Audio Recording**: allow it in
    System Settings, then quit and reopen GoveeColor (macOS requires a relaunch).
@@ -106,7 +121,9 @@ the last mode on launch.
 
 The defaults match an H6199 behind a TV: the strip starts at the **bottom-left** corner (seen from
 the front), runs up the left side, across the top, down the right side and back along the bottom,
-with 18 / 36 / 18 / 36 LEDs per side. If yours differs, edit `layout` in the settings file:
+with 18 / 36 / 18 / 36 LEDs per side. For another strip, count the LEDs on each side, note the
+corner where the strip's cable starts and which way it runs, and edit `layout` in the settings
+file (**Open Settings File** in the menu):
 
 ```json
 "layout": { "start": "bottom-left", "clockwise": true, "left": 18, "top": 36, "right": 18, "bottom": 36 }
@@ -184,8 +201,11 @@ Everything in `config.json` (the menu covers the common ones):
 | Model | Status |
 |---|---|
 | H6199 (DreamView T1) | Tested over Bluetooth: 15 segments, `segments` color mode |
-| Other Govee strips | Probably work if `python -m goveecolor test` shows steps 3–5. Reports welcome! |
-| Models with LAN Control | Supported via `"transport": "lan"` (per-segment "razer" protocol); less tested |
+| Other Govee TV backlights and RGBIC strips | Likely to work if they use the same Bluetooth protocol, which many recent Govee lights do. Run `python -m goveecolor test`: if steps 3–5 change the lights, it works. Set `ble_segments` to your light's segment count. Reports welcome! |
+| Older single-color Govee strips | May work in whole-strip mode (`"ble_color_mode": "02"` or `"0d"`), all LEDs one color. |
+| Models with **LAN Control** in the Govee app | Supported via `"transport": "lan"` (per-segment "razer" protocol over Wi-Fi); less tested. |
+
+If you try another model, please open an issue with the model number and what `test` showed.
 
 Protocol notes are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -198,7 +218,8 @@ leans on the work of [homebridge-govee](https://github.com/homebridge-plugins/ho
 [lasswellt/govee-homeassistant](https://github.com/lasswellt/govee-homeassistant),
 [LumiSync](https://github.com/Minlor/LumiSync) and the OpenRGB Govee effort.
 
-GoveeColor is an independent project and is not affiliated with or endorsed by Govee.
+GoveeColor is an independent project and is not affiliated with or endorsed by Govee. It uses
+unofficial, reverse-engineered protocols; use it at your own risk.
 
 ## License
 
