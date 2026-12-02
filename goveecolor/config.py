@@ -24,8 +24,11 @@ DEFAULT_CONFIG = {
     "saturation": 1.25,         # sync mode: >1 punches up colors (screen averages look washed out)
     "gamma": 1.6,               # sync mode: >1 darkens midtones; LEDs look too bright otherwise
     "white_balance": [1.0, 1.0, 1.0],  # R, G, B multipliers so LED colors match the screen
-    "min_level": 6,             # sync mode: anything darker than this (0-255) turns the LED off
-    "smoothing": 0.35,          # fade speed between colors: 0 = instant, 0.9 = very slow
+    "smooth_time": 0.4,         # seconds to (mostly) settle on a new color; higher = calmer
+    "fade_out_time": 1.5,       # sync: seconds for zones getting DARKER (slow fade into dark scenes)
+    "max_brightness_change": 1.5,  # sync: max brightness change per second (1 = full range); 0 = off
+    "spike_filter": 0.4,        # sync: damp one-frame flashes (0 = off, 0.7 = strong)
+    "min_glow": 0.06,           # sync: dark scenes keep at least this much light (0..0.3), in the scene's hue
     "blur": 0.15,               # blend neighbouring areas: 0 = sharp, 1 = whole strip one color
 
     # ---- screen sync ----
@@ -69,12 +72,17 @@ def _merge(base, user):
     return out
 
 
+OBSOLETE_KEYS = ("smoothing", "min_level")  # replaced by smooth_time / min_glow in 0.2
+
+
 def load_config(path=None):
     path = path or CONFIG_PATH
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     if os.path.exists(path):
         with open(path) as f:
             cfg = _merge(cfg, json.load(f))
+    for key in OBSOLETE_KEYS:
+        cfg.pop(key, None)
     return cfg
 
 

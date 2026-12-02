@@ -44,7 +44,7 @@ class BleOutput:
         self.lights.start(wait)
 
     def power(self, on):
-        self.lights.send_raw(self.ble.power_pkt(on), sticky="power")
+        self.lights.set_power(on)
         if on:
             self.lights.send_raw(self.ble.brightness_pkt(255), sticky="brightness")
 
@@ -118,6 +118,39 @@ class NullOutput:
 
 def make_output(cfg, verbose=False):
     return BleOutput(cfg, verbose=verbose) if cfg["transport"] == "ble" else LanOutput(cfg)
+
+
+# ------------------------------------------------------------------------------- smoothing ----
+
+_LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+
+
+def smooth_step(current, target, dt, cfg, sync):
+    """Move `current` toward `target`, frame-rate independent.
+
+    - Exponential approach with time constant `smooth_time` (seconds).
+    - Sync mode: zones getting darker use the slower `fade_out_time`, so bright -> dark
+      scene changes fade instead of cutting to black.
+    - Sync mode: the brightness change per second is capped at `max_brightness_change`
+      (fraction of full range), so flashes and hard cuts can't strobe. The whole RGB step is
+      scaled, keeping the hue path consistent (HyperHDR's y_limit idea).
+    """
+    tau_up = max(0.02, float(cfg["smooth_time"]))
+    diff = target - current
+    if sync:
+        tau_down = max(tau_up, float(cfg["fade_out_time"]))
+        darker = (diff @ _LUMA) < 0
+        tau = np.where(darker, tau_down, tau_up)[:, None]
+    else:
+        tau = tau_up
+    step = diff * (1.0 - np.exp(-dt / tau))
+    cap = float(cfg["max_brightness_change"]) if sync else 0.0
+    if cap > 0:
+        dl = np.abs(step @ _LUMA)
+        limit = cap * 255.0 * dt
+        scale = np.where(dl > limit, limit / np.maximum(dl, 1e-6), 1.0)
+        step = step * scale[:, None]
+    return current + step
 
 
 # ------------------------------------------------------------------------------- engine -------
@@ -217,6 +250,9 @@ class Engine:
         last_t = time.monotonic()
         last_frame_t = 0.0
         self._restart_capture = False
+        borders = C.BorderTracker()
+        spikes = C.SpikeFilter()
+        glow = C.Glow()
 
         while not self._stop.is_set():
             cfg = self.cfg
@@ -230,6 +266,7 @@ class Engine:
                 zones = C.build_zones(cfg["layout"])
                 current, target = None, None
                 pending.clear()
+                spikes, glow = C.SpikeFilter(), C.Glow()
 
             mode = cfg["mode"]
             if mode != self._mode:
@@ -252,12 +289,15 @@ class Engine:
                     img, ft = self._cap.latest()
                     if img is not None and ft != last_frame_t:
                         last_frame_t = ft
-                        src = C.crop_letterbox(img) if cfg["skip_letterbox"] else img
-                        cols = C.grade_screen(C.zone_colors(src, zones, cfg["edge_depth"]), cfg)
-                        pending.append((ft, cols))
+                        src = borders.update(img) if cfg["skip_letterbox"] else img
+                        cols = C.zone_colors(src, zones, cfg["edge_depth"])
+                        cols = spikes.update(cols, float(cfg["spike_filter"]))
+                        pending.append((ft, C.grade_screen(cols, cfg)))
                     delay = cfg["delay_ms"] / 1000.0
                     while pending and now - pending[0][0] >= delay:
                         target = pending.popleft()[1]
+                if target is not None:
+                    target = glow.apply(target, float(cfg["min_glow"]) * 255.0, dt)
             elif mode == "color":
                 target = np.tile(np.asarray(cfg["color"], dtype=np.float32), (n, 1))
             elif mode == "effect":
@@ -271,10 +311,7 @@ class Engine:
                 shaped = C.finish(C.ring_blur(target, float(cfg["blur"])), cfg)
                 if current is None or len(current) != len(shaped):
                     current = shaped.copy() if mode != "sync" else np.zeros_like(shaped)
-                # smoothing is tuned per 30fps tick; scale so fade speed doesn't depend on fps
-                keep = max(0.0, min(0.97, float(cfg["smoothing"])))
-                alpha = 1.0 - keep ** (dt * 30.0)
-                current += (shaped - current) * alpha
+                current = smooth_step(current, shaped, dt, cfg, sync=mode == "sync")
                 out = np.clip(current, 0, 255)
                 self.last_colors = out
                 try:

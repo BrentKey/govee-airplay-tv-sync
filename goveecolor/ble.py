@@ -113,6 +113,7 @@ class BleLights:
         self._connected_once = threading.Event()
         self._queue = []          # one-off raw packets (power, brightness...)
         self._sticky = {}         # last packet per kind, re-sent after every (re)connect
+        self.powered = True       # while False, no color packets are sent (they'd turn it back on)
         self.sent = 0
         self._thread = threading.Thread(target=self._run, daemon=True, name="govee-ble")
 
@@ -124,6 +125,19 @@ class BleLights:
             if not self._connected_once.wait(wait):
                 raise TimeoutError(f"Could not connect to the light: {self.status}")
         return self
+
+    def set_power(self, on):
+        """Power on/off. Off also cancels pending color updates: Govee lights switch themselves
+        back on when they receive a color, so nothing but keep-alives may follow a power-off."""
+        with self._lock:
+            self.powered = bool(on)
+            if on:
+                self._shown[:] = -999.0  # repaint everything once it's back on
+            else:
+                self._queue = [p for p in self._queue if p[:3] != bytes([0x33, 0x05, 0x15])]
+            pkt = power_pkt(on)
+            self._queue.append(pkt)
+            self._sticky["power"] = pkt
 
     def send_raw(self, pkt, sticky=None):
         """Queue a one-off packet. sticky='power' etc. also re-sends it after a reconnect."""
@@ -215,7 +229,7 @@ class BleLights:
                 await self._write(client, KEEPALIVE)
                 last_keepalive = t
 
-            pkt = self._next_color_packet(target)
+            pkt = self._next_color_packet(target) if self.powered else None
             if pkt is not None:
                 await self._write(client, pkt)
             await asyncio.sleep(max(0.0, interval - (time.monotonic() - t)))

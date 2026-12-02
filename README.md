@@ -28,8 +28,9 @@ calibrate and often wrong. GoveeColor skips the camera: if your Mac sends video 
 Mac ──AirPlay (extended display)──▶ Apple TV ──HDMI──▶ TV
  │
  └─ ScreenCaptureKit: a tiny 160px-wide copy of the TV display, 30 fps (scaled on the GPU)
-      → per-LED edge zones (black bars trimmed)
-      → saturation / gamma → blur → smoothing → sync delay
+      → per-LED edge zones (black bars trimmed, with hysteresis so the crop doesn't flicker)
+      → spike filter → saturation / gamma → sync delay → minimum glow
+      → blur → smoothing (slow fade-out, brightness speed limit)
       → Bluetooth LE: one packet per group of same-colored segments ──▶ Govee light
         (or LAN: UDP "razer" per-segment frames)
 ```
@@ -85,10 +86,13 @@ Turn on **Launch at Login** in the menu to have it start with your Mac.
 | **Effects** | Ambient animations. **Speed** slider at the bottom. **Breathe** pulses your current solid color. |
 | **Off** | Turns the strip off. |
 | **Brightness** | Overall brightness for every mode. |
-| **Smoothness** | How gently colors fade. Low = snappy, high = slow and calm. |
+| **Smoothness** | Seconds to settle on a new color (0.05–3 s). Higher = calmer. |
 | **Blur** | Blends neighboring areas. 0% = sharp regions, 100% = the whole strip one color. |
 | **Sync Settings → Saturation** | Punch up (or tone down) colors taken from the screen. |
 | **Sync Settings → Delay** | AirPlay shows video a little after the Mac does. If the lights change *before* the TV, raise this (100–300 ms is typical). |
+| **Sync Settings → Minimum Glow** | Dark scenes keep this much light, in the colors the scene recently had, instead of going black. |
+| **Sync Settings → Dark Fade** | How slowly lights fade when the picture gets darker, so bright-to-dark cuts aren't jarring. |
+| **Sync Settings → Brightness Speed Limit** | Caps how fast brightness can change, so flashes and strobing can't make the lights flicker. Lower = calmer; far right = off. |
 | **Sync Settings → Sample Area** | How far into the picture each zone looks. Wider = calmer, more averaged colors. |
 | **Sync Settings → Ignore Black Bars** | Skips letterbox/pillarbox bars so the top and bottom lights aren't dark during widescreen movies. |
 | **Sync Settings → TV Display** | Which display to follow. Automatic = the first non-built-in display. |
@@ -139,11 +143,14 @@ Everything in `config.json` (the menu covers the common ones):
 | `color` | warm white | Solid color as `[R, G, B]` |
 | `effect` / `effect_speed` | `aurora` / `1.0` | Effect name and speed multiplier |
 | `brightness` | `1.0` | 0 to 1 |
-| `smoothing` | `0.35` | 0 (instant) to 0.95 (very slow fades) |
+| `smooth_time` | `0.4` | Seconds to settle on a new color |
+| `fade_out_time` | `1.5` | Sync: seconds for zones getting darker |
+| `max_brightness_change` | `1.5` | Sync: max brightness change per second (1 = full range); 0 = off |
+| `spike_filter` | `0.4` | Sync: damp one-frame flashes (0 = off, 0.7 = strong) |
+| `min_glow` | `0.06` | Sync: minimum light in dark scenes (0 to 0.3), in the scene's recent hue |
 | `blur` | `0.15` | 0 (sharp) to 1 (one color) |
 | `saturation` | `1.25` | Sync: color boost |
 | `gamma` | `1.6` | Sync: higher = darker midtones (LEDs otherwise look too bright) |
-| `min_level` | `6` | Sync: zones darker than this (0-255) turn off |
 | `white_balance` | `[1, 1, 1]` | R/G/B multipliers so LED colors match the screen (lower G if orange looks yellow) |
 | `delay_ms` | `0` | Sync: hold colors back to line up with AirPlay's latency |
 | `edge_depth` | `0.12` | Sync: fraction of the picture each edge zone samples |
@@ -168,7 +175,8 @@ Everything in `config.json` (the menu covers the common ones):
 | *TV display isn't connected* | Start AirPlay to the Apple TV and pick **Use as Separate Display**. |
 | Lights go black with streaming services | macOS hides DRM-protected video from capture. Use a solid color or an effect. |
 | Lights run ahead of the picture | Raise **Delay** in Sync Settings. |
-| Flickery during fast scenes | Raise **Smoothness** and/or **Blur**, or pick a wider **Sample Area**. |
+| Flickery or too busy in fast scenes | Raise **Smoothness**, lower **Brightness Speed Limit**, raise **Blur**, or pick a wider **Sample Area**. |
+| Lights go dark in night scenes | Raise **Minimum Glow** and/or **Dark Fade**. |
 | Colors are a bit off | Run `python -m goveecolor swatches` and adjust `white_balance`. |
 
 ## Devices
@@ -183,7 +191,9 @@ Protocol notes are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Credits
 
-The Govee protocols are undocumented and were reverse-engineered by the community. This project
+The smoothing, flash limiting, minimum glow and black-bar hysteresis are modeled on ideas from
+[Hyperion.ng](https://github.com/hyperion-project/hyperion.ng) and
+[HyperHDR](https://github.com/awawa-dev/HyperHDR). The Govee protocols are undocumented and were reverse-engineered by the community. This project
 leans on the work of [homebridge-govee](https://github.com/homebridge-plugins/homebridge-govee),
 [lasswellt/govee-homeassistant](https://github.com/lasswellt/govee-homeassistant),
 [LumiSync](https://github.com/Minlor/LumiSync) and the OpenRGB Govee effort.
