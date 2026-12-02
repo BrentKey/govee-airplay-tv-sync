@@ -17,8 +17,17 @@ fi
 rm -rf build dist
 "$BUILD_VENV/bin/python" setup.py py2app
 
-# Ad-hoc sign so macOS remembers the Bluetooth / Screen Recording permissions you grant.
-codesign --force --deep --sign - dist/GoveeColor.app
+# Sign with the local certificate (see scripts/create_signing_cert.sh) so macOS keeps the
+# Bluetooth / Screen Recording permissions across rebuilds. Falls back to ad-hoc signing,
+# which works but makes every rebuild ask for permissions again.
+IDENTITY="${SIGNING_IDENTITY:-GoveeColor Local Signing}"
+if security find-certificate -c "$IDENTITY" >/dev/null 2>&1; then
+  codesign --force --deep --sign "$IDENTITY" dist/GoveeColor.app
+  echo "Signed with \"$IDENTITY\""
+else
+  codesign --force --deep --sign - dist/GoveeColor.app
+  echo "Signed ad-hoc. Run ./scripts/create_signing_cert.sh once so rebuilds keep permissions."
+fi
 
 echo
 echo "Built dist/GoveeColor.app"

@@ -53,12 +53,18 @@ group of segments, so each frame sends only what changed, biggest changes first.
 ```bash
 git clone https://github.com/<your-username>/goveeColor.git
 cd goveeColor
+./scripts/create_signing_cert.sh      # once: a local signing certificate (see below)
 ./scripts/build_app.sh --install      # builds dist/GoveeColor.app and copies it to /Applications
 open /Applications/GoveeColor.app
 ```
 
 The build script makes its own virtualenv (`.build-venv`), installs the dependencies and
-[py2app](https://py2app.readthedocs.io), builds the app and ad-hoc signs it.
+[py2app](https://py2app.readthedocs.io), builds the app and signs it.
+
+**Why the signing certificate:** macOS remembers Bluetooth and Screen Recording permissions per
+code signature. `create_signing_cert.sh` adds a self-signed "GoveeColor Local Signing" certificate
+to your login keychain (it changes no trust settings), and every build is signed with it, so
+rebuilding keeps your permissions. Without it, builds are signed ad-hoc and each rebuild asks again.
 
 ### First launch
 
@@ -158,7 +164,7 @@ Everything in `config.json` (the menu covers the common ones):
 |---|---|
 | *Light not found* | Fully close the Govee phone app (it holds the Bluetooth link). Stay within ~10 m. Try **Reconnect Light**. |
 | *Screen Recording permission needed* | System Settings → Privacy & Security → Screen & System Audio Recording → enable GoveeColor, then quit and reopen it. |
-| Permission is on but the app still asks | The toggle belongs to an older build (each rebuild has a new ad-hoc signature). Quit GoveeColor, run `tccutil reset ScreenCapture io.github.goveecolor`, reopen it and allow again. |
+| Permission is on but the app still asks | The toggle belongs to a build with a different signature (e.g. ad-hoc builds, or before you created the signing certificate). Quit GoveeColor, run `tccutil reset ScreenCapture io.github.goveecolor`, reopen it and allow again. |
 | *TV display isn't connected* | Start AirPlay to the Apple TV and pick **Use as Separate Display**. |
 | Lights go black with streaming services | macOS hides DRM-protected video from capture. Use a solid color or an effect. |
 | Lights run ahead of the picture | Raise **Delay** in Sync Settings. |
