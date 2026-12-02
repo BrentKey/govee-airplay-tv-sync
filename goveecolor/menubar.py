@@ -136,6 +136,9 @@ class GoveeColorApp(rumps.App):
         self.sync_menu.add(self.letterbox_item)
         self.display_menu = rumps.MenuItem("TV Display")
         self.sync_menu.add(self.display_menu)
+        self.sync_menu.add(rumps.separator)
+        self.sync_menu.add(rumps.MenuItem("Screen Recording Permission...",
+                                          callback=self._open_permission))
         self._refresh_displays()
 
         self.menu = [
@@ -164,11 +167,13 @@ class GoveeColorApp(rumps.App):
         self._update_labels()
 
     def _refresh_displays(self):
-        try:
-            from . import capture
-            displays = capture.list_displays()
-        except Exception:
-            displays = []
+        from . import capture
+        displays = []
+        if capture.has_permission():  # listing displays without permission triggers the dialog
+            try:
+                displays = capture.list_displays()
+            except Exception:
+                pass
         if self.display_menu._menu is not None:
             self.display_menu.clear()
         self.display_items = {}
@@ -232,7 +237,10 @@ class GoveeColorApp(rumps.App):
         if not getattr(self, "_icon_done", False):
             self._icon_done = True
             self._set_icon()
-        self.status_item.title = self.engine.status
+        status = self.engine.status
+        if self.engine.needs_permission and self.cfg["mode"] == "sync":
+            status = "Needs Screen Recording permission (Sync Settings)"
+        self.status_item.title = status
         if self._dirty:
             self._dirty = False
             save_config(self.cfg)
@@ -305,6 +313,10 @@ class GoveeColorApp(rumps.App):
         self.engine.stop()
         self.engine = Engine(self.cfg)
         self.engine.start()
+
+    def _open_permission(self, _):
+        from . import capture
+        capture.open_permission_settings()
 
     def _open_config(self, _):
         save_config(self.cfg)

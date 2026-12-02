@@ -158,6 +158,7 @@ Everything in `config.json` (the menu covers the common ones):
 |---|---|
 | *Light not found* | Fully close the Govee phone app (it holds the Bluetooth link). Stay within ~10 m. Try **Reconnect Light**. |
 | *Screen Recording permission needed* | System Settings → Privacy & Security → Screen & System Audio Recording → enable GoveeColor, then quit and reopen it. |
+| Permission is on but the app still asks | The toggle belongs to an older build (each rebuild has a new ad-hoc signature). Quit GoveeColor, run `tccutil reset ScreenCapture io.github.goveecolor`, reopen it and allow again. |
 | *TV display isn't connected* | Start AirPlay to the Apple TV and pick **Use as Separate Display**. |
 | Lights go black with streaming services | macOS hides DRM-protected video from capture. Use a solid color or an effect. |
 | Lights run ahead of the picture | Raise **Delay** in Sync Settings. |

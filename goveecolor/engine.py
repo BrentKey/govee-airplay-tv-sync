@@ -133,6 +133,8 @@ class Engine:
         self._thread = threading.Thread(target=self._run, daemon=True, name="goveecolor-engine")
         self._cap = None
         self._cap_retry_at = 0.0
+        self._permission_requested = False
+        self.needs_permission = False
         self._mode = None
         self._effect = None
         self._effect_name = None
@@ -165,6 +167,18 @@ class Engine:
 
         if time.monotonic() < self._cap_retry_at:
             return
+        # Check silently first: calling ScreenCaptureKit without permission makes macOS
+        # show its dialog on every attempt. Ask once per launch, then just poll.
+        if not capture.has_permission():
+            if not self._permission_requested:
+                self._permission_requested = True
+                capture.request_permission()
+            self.needs_permission = True
+            self.capture_status = ("Screen Recording permission needed: enable GoveeColor in "
+                                   "System Settings, then quit and reopen GoveeColor")
+            self._cap_retry_at = time.monotonic() + 3
+            return
+        self.needs_permission = False
         try:
             cap = capture.DisplayCapture(self.cfg["display"] or None, width=160,
                                          fps=self.cfg["fps"], allow_main=False)

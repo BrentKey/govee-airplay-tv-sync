@@ -37,6 +37,28 @@ def _wait(fn):
     return box["args"]
 
 
+def has_permission():
+    """True if this app may record the screen. Silent: never shows a dialog."""
+    try:
+        return bool(Quartz.CGPreflightScreenCaptureAccess())
+    except AttributeError:  # very old macOS
+        return True
+
+
+def request_permission():
+    """Ask macOS once (shows the system dialog the first time). Takes effect after a relaunch."""
+    try:
+        Quartz.CGRequestScreenCaptureAccess()
+    except AttributeError:
+        pass
+
+
+def open_permission_settings():
+    import subprocess
+
+    subprocess.Popen(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"])
+
+
 def list_displays():
     """Return [(display_id, width, height, is_main, name)] for all connected displays."""
     content, err = _wait(SCK.SCShareableContent.getShareableContentWithCompletionHandler_)
