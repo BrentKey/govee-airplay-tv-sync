@@ -117,6 +117,84 @@ Turn on **Launch at Login** in the menu to have it start with your Mac.
 Settings are saved to `~/Library/Application Support/GoveeColor/config.json` and the app resumes
 the last mode on launch.
 
+## Tuning the sync look
+
+Every frame (about 30 times a second) goes through the same steps, and each slider controls one
+of them:
+
+1. **Sample Area** decides which part of the picture is read.
+2. **Blur** blends neighbouring areas together.
+3. **Smoothness**, **Dark Fade** and **Brightness Speed Limit** decide how fast the lights move
+   toward the new colors.
+
+The picture is read as one zone per LED and then averaged down to the sections your light
+accepts. The H6199 takes **15 sections** over Bluetooth, about 7 LEDs each. Keep that in mind for
+Blur below.
+
+### Sample Area: how far into the picture it looks
+
+Each zone takes the average color of a strip of picture right next to it, at the screen edge.
+Sample Area sets how deep that strip goes. The default, 12%, means each zone averages the outer
+12% of the picture beside it.
+
+- **Smaller** (about 6–8%): matches what's at the very edge, but jumps more. A small object
+  passing the edge can change the color.
+- **Larger** (about 18–25%): pulls in more of the picture, so it's calmer and shows more of the
+  overall mood, but is less tied to that side of the screen.
+
+### Blur: how much neighbouring areas blend
+
+Each zone is mixed with its neighbours around the frame, with closer neighbours counting more.
+**0** keeps every area separate, and **100%** makes the whole strip one averaged color.
+
+The slider is curved to give fine control at the low end. Because each light section already
+averages several LEDs, low values (below about 40%) make little visible difference on lights with
+few sections, such as the H6199. At **50–70%**, colors flow softly around the TV; for example, a
+bright left side bleeds into the top. Raise it if the separate sections look blocky or busy.
+
+### Smoothness: how quickly colors catch up
+
+When the picture changes, the lights glide to the new color instead of jumping. The value is in
+seconds. At **0.4 s** (the default), a change is about two-thirds done after 0.4 s and nearly
+finished after about 0.9 s.
+
+- **Lower** (0.1–0.2 s): snappy and closely tied to the action, but can look flickery.
+- **Higher** (1–3 s): calm and ambient, but scene cuts lag behind.
+
+Smoothness applies to every change, both color and brightness.
+
+### Brightness Speed Limit: stops strobing
+
+This is a hard cap on how fast **brightness** can change, separate from color. At the default
+(1.5), a section can go from fully dark to full brightness in no less than about two-thirds of a
+second, however sudden the change on screen.
+
+It exists because smoothing alone doesn't stop strobing. With low Smoothness, lightning, gunfire
+or a flash to white would still flash the lights. The speed limit flattens those flashes and
+still lets color changes stay quick. Lower it (0.5–1) for very gentle lights in action movies.
+The far right turns it off.
+
+### Dark scenes: Dark Fade and Minimum Glow
+
+- **Dark Fade** sets a separate, slower time (default 1.5 s) used only when an area is getting
+  *darker*. A cut to a dark scene eases down instead of snapping off. Brightening still uses
+  Smoothness.
+- **Minimum Glow** means dark scenes never go fully off. Areas keep a dim glow in the color the
+  scene recently had, instead of going black or grey.
+
+### Where to start
+
+| If it looks... | Try |
+|---|---|
+| Too twitchy or flashy | Smoothness 0.6–0.8 s, or Brightness Speed Limit about 1 |
+| Laggy, behind the action | Smoothness about 0.2 s, and keep the speed limit on |
+| Blocky or busy | Blur about 50%, or Sample Area 18–20% |
+| Colors don't match that side of the screen | Sample Area about 8%, less Blur |
+| Too dark in night scenes | More Minimum Glow, a longer Dark Fade |
+| Changing before the picture does | More Delay |
+
+Every slider takes effect immediately, so it's easiest to tune with a video playing.
+
 ## Setting up your strip
 
 The defaults match an H6199 behind a TV: the strip starts at the **bottom-left** corner (seen from
@@ -192,7 +270,7 @@ Everything in `config.json` (the menu covers the common ones):
 | *TV display isn't connected* | Start AirPlay to the Apple TV and pick **Use as Separate Display**. |
 | Lights go black with streaming services | macOS hides DRM-protected video from capture. Use a solid color or an effect. |
 | Lights run ahead of the picture | Raise **Delay** in Sync Settings. |
-| Flickery or too busy in fast scenes | Raise **Smoothness**, lower **Brightness Speed Limit**, raise **Blur**, or pick a wider **Sample Area**. |
+| Flickery or too busy in fast scenes | See [Tuning the sync look](#tuning-the-sync-look). Raise **Smoothness**, lower **Brightness Speed Limit**, raise **Blur**, or pick a wider **Sample Area**. |
 | Lights go dark in night scenes | Raise **Minimum Glow** and/or **Dark Fade**. |
 | Colors are a bit off | Run `python -m goveecolor swatches` and adjust `white_balance`. |
 
