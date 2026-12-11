@@ -14,7 +14,7 @@ APP = ["app.py"]
 OPTIONS = {
     "argv_emulation": False,
     "iconfile": "assets/GoveeColor.icns",
-    "packages": ["goveecolor", "rumps", "bleak", "numpy"],
+    "packages": ["goveecolor", "rumps", "bleak", "numpy", "Crypto"],
     "includes": ["objc", "Foundation", "AppKit", "Quartz", "CoreMedia", "ScreenCaptureKit",
                  "CoreBluetooth", "libdispatch", "dispatch"],
     "plist": {
@@ -26,7 +26,7 @@ OPTIONS = {
         "LSUIElement": True,  # menu bar only: no Dock icon
         "LSMinimumSystemVersion": "13.0",
         "NSBluetoothAlwaysUsageDescription":
-            "GoveeColor controls your Govee light strip over Bluetooth.",
+            "GoveeColor controls your Govee and Cync lights over Bluetooth.",
         "NSScreenCaptureUsageDescription":
             "GoveeColor reads the colors at the edges of your TV display to match your lights.",
         "NSLocalNetworkUsageDescription":

@@ -66,7 +66,7 @@ group of segments, so each frame sends only what changed, biggest changes first.
 ## Install
 
 ```bash
-git clone https://github.com/BrentKey/govee-airplay-tv-sync.git
+git clone -b cync-room-lights https://github.com/BrentKey/govee-airplay-tv-sync.git
 cd govee-airplay-tv-sync
 ./scripts/create_signing_cert.sh      # once: a local signing certificate (see below)
 ./scripts/build_app.sh --install      # builds dist/GoveeColor.app and copies it to /Applications
@@ -195,6 +195,48 @@ The far right turns it off.
 
 Every slider takes effect immediately, so it's easiest to tune with a video playing.
 
+## Room lights (Cync bulbs)
+
+Optional: Cync (C by GE) full-color bulbs elsewhere in the room, used **with or without** the TV
+lights. Your Mac controls them **over Bluetooth**, so they don't need Wi-Fi or a hub. Tested with
+Cync Direct Connect full-color A19 bulbs. Newer models that use a different mesh won't work.
+
+### Set up
+
+1. Turn the bulbs on and close the Cync app on your phone.
+2. In the Terminal app, run `./scripts/cync_bluetooth_test.sh` (needs Python 3.13 or newer). Sign
+   in to Cync once, with internet, to fetch the bulbs' Bluetooth keys. Your password isn't saved;
+   the keys go in `~/Library/Application Support/GoveeColor/cync.json`. The script then tests the
+   bulbs. Run it with `--forget` to delete the keys.
+3. Pick something in the menu's **Room Lights** section. If its status says *Finish Lamp Setup*,
+   choose that in **Room Settings** and answer the color questions. The answers are remembered.
+
+### Menu
+
+| Item | What it does |
+|---|---|
+| **On / Off** | Just the room lights. On goes back to whatever they were last doing. |
+| **Follow the TV** | See below. Works even when the TV lights are off. |
+| **Solid Color** | **All Bulbs**, or **Left & Right** and **Center** separately. |
+| **Changing Colors** | Slow color effects. |
+| **Room Brightness** | Separate from the TV lights' brightness. |
+| **Room Settings** | Fade time, the center bulb, and what happens when the TV stops or you quit. |
+| **Everything Off** | TV lights and room lights. |
+
+**Follow the TV** has five styles:
+
+- **Whole Picture:** drifts slowly to the picture's main color.
+- **Left Edge of the Picture:** for a lamp to the left of the TV.
+- **Opposite Colors:** the opposite of the main color.
+- **Match the TV Lights:** whatever the TV lights are doing, at their brightness.
+- **Dim While the TV Is On:** a dim, warm color.
+
+**Center Bulb** (in Room Settings) applies to any bulb with "center" in its Cync name. While
+following the TV or changing colors, it can match the others, show a second color or the opposite
+color, or stay warm.
+
+To use the Cync app instead, choose **Room Settings > Let the Cync App Control It**.
+
 ## Setting up your strip
 
 The defaults match an H6199 behind a TV: the strip starts at the **bottom-left** corner (seen from
@@ -296,7 +338,11 @@ leans on the work of [homebridge-govee](https://github.com/homebridge-plugins/ho
 [lasswellt/govee-homeassistant](https://github.com/lasswellt/govee-homeassistant),
 [LumiSync](https://github.com/Minlor/LumiSync) and the OpenRGB Govee effort.
 
-GoveeColor is an independent project and is not affiliated with or endorsed by Govee. It uses
+Cync Bluetooth control builds on [cync2mqtt](https://github.com/juanboro/cync2mqtt),
+[python-dimond](https://github.com/google/python-dimond) and
+[python-laurel](https://github.com/google/python-laurel) (Apache 2.0; see `goveecolor/cync.py`).
+
+GoveeColor is an independent project and is not affiliated with or endorsed by Govee or Cync. It uses
 unofficial, reverse-engineered protocols; use it at your own risk.
 
 ## License

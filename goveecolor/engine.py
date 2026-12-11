@@ -14,6 +14,7 @@ import numpy as np
 
 from . import color as C
 from .effects import make_effect
+from .room import RoomLights
 
 
 # ------------------------------------------------------------------------------- outputs ------
@@ -159,6 +160,8 @@ class Engine:
     def __init__(self, cfg, output=None, verbose=False):
         self.cfg = cfg
         self.output = output or make_output(cfg, verbose)
+        # Room lights only run alongside a real light, not in previews.
+        self.room = None if isinstance(self.output, NullOutput) else RoomLights(cfg)
         self.capture_status = ""
         self.output_error = ""
         self.last_colors = None
@@ -176,6 +179,8 @@ class Engine:
     # ---- public ----
     def start(self, wait=0):
         self.output.start(wait)
+        if self.room:
+            self.room.start()
         self._thread.start()
         return self
 
@@ -183,6 +188,8 @@ class Engine:
         self._stop.set()
         self._thread.join(timeout)
         self._stop_capture()
+        if self.room:
+            self.room.stop()
         self.output.stop()
 
     @property
@@ -246,7 +253,7 @@ class Engine:
         layout_key = None
         current = None
         pending = collections.deque()
-        target = None
+        target = screen = None
         last_t = time.monotonic()
         last_frame_t = 0.0
         self._restart_capture = False
@@ -264,7 +271,7 @@ class Engine:
             if key != layout_key:
                 layout_key = key
                 zones = C.build_zones(cfg["layout"])
-                current, target = None, None
+                current = target = screen = None
                 pending.clear()
                 spikes, glow = C.SpikeFilter(), C.Glow()
 
@@ -272,19 +279,19 @@ class Engine:
             if mode != self._mode:
                 self._enter_mode(mode)
                 pending.clear()
-            if mode == "off":
-                time.sleep(0.1)
-                continue
-
             n = len(zones)
-            if mode == "sync":
+            sides = [z[0] for z in zones]
+
+            # The TV picture: for the TV lights, the room lights, or both.
+            want_screen = mode == "sync" or bool(self.room and self.room.wants_screen)
+            if want_screen:
                 if self._restart_capture or (self._cap and self._cap.stopped_error):
                     self._restart_capture = False
                     self._stop_capture()
                 if self._cap is None:
                     self._start_capture()
                 if self._cap is None:
-                    target = np.zeros((n, 3), dtype=np.float32)  # TV gone: fade out
+                    screen = np.zeros((n, 3), dtype=np.float32)  # TV gone: fade out
                 else:
                     img, ft = self._cap.latest()
                     if img is not None and ft != last_frame_t:
@@ -295,7 +302,21 @@ class Engine:
                         pending.append((ft, C.grade_screen(cols, cfg)))
                     delay = cfg["delay_ms"] / 1000.0
                     while pending and now - pending[0][0] >= delay:
-                        target = pending.popleft()[1]
+                        screen = pending.popleft()[1]
+                    if self.room and screen is not None:
+                        self.room.see("screen", screen, sides)
+            else:
+                self._stop_capture()
+                screen = None
+                pending.clear()
+
+            if mode == "off":
+                current = None
+                time.sleep(0.05 if want_screen else 0.1)
+                continue
+
+            if mode == "sync":
+                target = screen
                 if target is not None:
                     target = glow.apply(target, float(cfg["min_glow"]) * 255.0, dt)
             elif mode == "color":
@@ -308,6 +329,8 @@ class Engine:
                 target = self._effect.render(self._effect_t, n, cfg).astype(np.float32)
 
             if target is not None:
+                if self.room:
+                    self.room.see("lights", target, sides)
                 shaped = C.finish(C.ring_blur(target, float(cfg["blur"])), cfg)
                 if current is None or len(current) != len(shaped):
                     current = shaped.copy() if mode != "sync" else np.zeros_like(shaped)
@@ -324,8 +347,6 @@ class Engine:
 
     def _enter_mode(self, mode):
         prev, self._mode = self._mode, mode
-        if mode != "sync":
-            self._stop_capture()
         if mode == "off":
             self.output.power(False)
         elif prev in (None, "off"):

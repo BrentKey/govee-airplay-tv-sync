@@ -1,5 +1,6 @@
 .venv/
 .build-venv/
+.cync-venv/
 build/
 dist/
 __pycache__/

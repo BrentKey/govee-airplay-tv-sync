@@ -38,6 +38,22 @@ DEFAULT_CONFIG = {
     "skip_letterbox": True,     # ignore black bars on widescreen movies
     "fps": 30,
 
+    # ---- room lights (Cync color bulbs over Bluetooth; see goveecolor/room.py) ----
+    "room_mode": "none",        # none (leave alone) | off | color | effect, or following the TV:
+                                # mood | left | contrast | match | dim
+    "room_last": "color",       # the mode On goes back to
+    "room_color": {"white": 30},         # "color" mode: [r, g, b] or {"white": 1 warm .. 100 cool}
+    "room_color_center": {"white": 30},  # the same, for the center bulb
+    "room_effect": "cycle",     # "effect" mode; see goveecolor/effects.py
+    "room_effect_speed": 1.0,
+    "room_center": "same",      # center bulb in other modes: same | second | opposite | warm
+    "room_center_name": "center",  # which bulb that is: any with this in its Cync name
+    "room_brightness": 0.35,    # 0..1
+    "room_fade": 2.0,           # seconds to (mostly) settle on a new color
+    "room_after": "white",      # when there is nothing to follow, or on quitting: white | off | keep
+    "room_updates_per_sec": 2,  # lower it if the bulbs fall behind
+    "room_addresses": {},       # filled in by Finish Lamp Setup, if it's needed
+
     # ---- strip layout (LEDs per side, in the order the strip runs) ----
     "layout": {
         "start": "bottom-left",  # where the strip begins: bottom-left|bottom-right|top-left|top-right

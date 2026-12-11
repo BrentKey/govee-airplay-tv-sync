@@ -13,6 +13,7 @@ from . import __version__
 from .config import CONFIG_PATH, load_config, save_config
 from .effects import EFFECTS
 from .engine import Engine
+from .room import FOLLOW_MODES
 
 COLOR_PRESETS = [
     ("Candlelight", (255, 110, 15)),
@@ -32,6 +33,14 @@ COLOR_PRESETS = [
 ]
 
 DEPTHS = [("Narrow (edges only)", 0.06), ("Medium", 0.12), ("Wide", 0.22), ("Very wide", 0.35)]
+
+ROOM_FOLLOW = [("mood", "Whole Picture"), ("left", "Left Edge of the Picture"),
+               ("contrast", "Opposite Colors"), ("match", "Match the TV Lights"),
+               ("dim", "Dim While the TV Is On")]
+ROOM_WHITES = [("Warm White", 10), ("Soft White", 30), ("Neutral White", 60), ("Daylight", 100)]
+ROOM_CENTERS = [("same", "Same as the Others"), ("second", "A Second Color"),
+                ("opposite", "Opposite Color"), ("warm", "Always Warm")]
+ROOM_AFTERS = [("white", "Switch to White"), ("off", "Turn Off"), ("keep", "Stay As It Is")]
 
 ICONS = {"sync": "tv", "color": "lightbulb.fill", "effect": "sparkles", "off": "lightbulb.slash"}
 LAUNCH_AGENT = os.path.expanduser("~/Library/LaunchAgents/io.github.goveecolor.plist")
@@ -150,23 +159,25 @@ class GoveeColorApp(rumps.App):
         self.sync_menu.add(rumps.MenuItem("Screen Recording Permission...",
                                           callback=self._open_permission))
         self._refresh_displays()
+        self._build_room_menu()
 
         self.menu = [
             self.status_item,
-            rumps.separator,
             self.sync_item,
             self.color_menu,
             self.effect_menu,
             self.off_item,
-            rumps.separator,
             self.brightness_label,
             self._slider(cfg["brightness"] * 100, 2, 100, self._on_brightness),
             self.smooth_label,
             self._slider(cfg["smooth_time"] * 100, 5, 300, self._on_smoothing),
             self.blur_label,
             self._slider(cfg["blur"] * 100, 0, 100, self._on_blur),
-            rumps.separator,
             self.sync_menu,
+            rumps.separator,
+            *self.room_section,
+            rumps.separator,
+            rumps.MenuItem("Everything Off", callback=self._everything_off),
             rumps.MenuItem("Reconnect Light", callback=self._reconnect),
             rumps.MenuItem("Open Settings File", callback=self._open_config),
             self.login_item,
@@ -174,7 +185,89 @@ class GoveeColorApp(rumps.App):
             rumps.MenuItem(f"GoveeColor {__version__}"),
             rumps.MenuItem("Quit GoveeColor", callback=self._quit, key="q"),
         ]
+        # Menu items are filed by title, so these could only be named the same as the TV
+        # lights' items once they were in the menu.
+        for item, title in ((self.room_color_menu, "Solid Color"), (self.room_off_item, "Off"),
+                            (self.room_settings, "Room Settings")):
+            item.title = title
         self._update_labels()
+
+    def _build_room_menu(self):
+        cfg = self.cfg
+        self.room_items = {}     # (setting, value) -> item
+        self.room_colors = []    # (settings it changes, value, item)
+        self.room_status = self._label("Room lights")
+
+        def choices(parent, key, options):
+            for value, label in options:
+                item = rumps.MenuItem(label, callback=lambda _, k=key, v=value: self._set(k, v))
+                self.room_items[key, value] = item
+                parent.add(item)
+
+        self.room_on_item = rumps.MenuItem("On", callback=self._room_on)
+        self.room_off_item = rumps.MenuItem("Room Off", callback=lambda _: self._set_room("off"))
+
+        self.room_follow_menu = rumps.MenuItem("Follow the TV")
+        for mode, label in ROOM_FOLLOW:
+            item = rumps.MenuItem(label, callback=lambda _, m=mode: self._set_room(m))
+            self.room_items["room_mode", mode] = item
+            self.room_follow_menu.add(item)
+
+        self.room_color_menu = rumps.MenuItem("Room Solid Color")
+        for title, keys in (("All Bulbs", ("room_color", "room_color_center")),
+                            ("Left & Right", ("room_color",)), ("Center", ("room_color_center",))):
+            group = rumps.MenuItem(title)
+            for name, temp in ROOM_WHITES:
+                self._add_room_color(group, name, {"white": temp}, keys)
+            group.add(rumps.separator)
+            for preset in COLOR_PRESETS[COLOR_PRESETS.index(None) + 1:]:
+                self._add_room_color(group, preset[0], list(preset[1]), keys)
+            group.add(rumps.separator)
+            group.add(rumps.MenuItem("Custom Color...",
+                                     callback=lambda _, k=keys: self._pick_room_color(k)))
+            self.room_color_menu.add(group)
+
+        self.room_effect_menu = rumps.MenuItem("Changing Colors")
+        for e in EFFECTS:
+            if e.name != "breathe":  # that one pulses the TV lights' color
+                item = rumps.MenuItem(e.label, callback=lambda _, n=e.name: self._set_room_effect(n))
+                self.room_items["room_effect", e.name] = item
+                self.room_effect_menu.add(item)
+        self.room_effect_menu.add(rumps.separator)
+        self.room_speed_label = self._label("Room Speed")
+        self.room_effect_menu.add(self.room_speed_label)
+        self.room_effect_menu.add(
+            self._slider(cfg["room_effect_speed"] * 100, 20, 500, self._on_room_speed))
+
+        self.room_bright_label = self._label("Room Brightness")
+
+        self.room_settings = settings = rumps.MenuItem("Room Lights Settings")
+        self.room_fade_label = self._label("Room Fade")
+        settings.add(self.room_fade_label)
+        settings.add(self._slider(cfg["room_fade"] * 10, 3, 80, self._on_room_fade))
+        center = rumps.MenuItem("Center Bulb (Follow & Changing)")
+        choices(center, "room_center", ROOM_CENTERS)
+        settings.add(center)
+        after = rumps.MenuItem("When the TV Stops or GoveeColor Quits")
+        choices(after, "room_after", ROOM_AFTERS)
+        settings.add(after)
+        settings.add(rumps.separator)
+        self.room_items["room_mode", "none"] = rumps.MenuItem(
+            "Let the Cync App Control It", callback=lambda _: self._set_room("none"))
+        settings.add(self.room_items["room_mode", "none"])
+        settings.add(rumps.MenuItem("Finish Lamp Setup...", callback=self._room_setup))
+
+        self.room_section = [
+            self.room_status, self.room_on_item, self.room_off_item, self.room_follow_menu,
+            self.room_color_menu, self.room_effect_menu, self.room_bright_label,
+            self._slider(cfg["room_brightness"] * 100, 2, 100, self._on_room_brightness),
+            settings,
+        ]
+
+    def _add_room_color(self, parent, name, value, keys):
+        item = rumps.MenuItem(name, callback=lambda _: self._set_room_color(keys, value))
+        self.room_colors.append((keys, value, item))
+        parent.add(item)
 
     def _refresh_displays(self):
         from . import capture
@@ -214,6 +307,9 @@ class GoveeColorApp(rumps.App):
         self.blur_label.title = f"Blur  {round(c['blur'] * 100)}%"
         self.speed_label.title = f"Speed  {c['effect_speed']:.1f}x"
         self.sat_label.title = f"Saturation  {round(c['saturation'] * 100)}%"
+        self.room_bright_label.title = f"Room Brightness  {round(c['room_brightness'] * 100)}%"
+        self.room_fade_label.title = f"Fade  {c['room_fade']:.1f} s"
+        self.room_speed_label.title = f"Speed  {c['room_effect_speed']:.1f}x"
         self.delay_label.title = f"Delay  {int(c['delay_ms'])} ms  (raise if lights run ahead)"
 
     def _sync_checks(self):
@@ -233,6 +329,17 @@ class GoveeColorApp(rumps.App):
         self.letterbox_item.state = bool(c["skip_letterbox"])
         for key, item in getattr(self, "display_items", {}).items():
             item.state = key == c["display"]
+        for (key, value), item in getattr(self, "room_items", {}).items():
+            item.state = c[key] == value and (key != "room_effect" or c["room_mode"] == "effect")
+        if hasattr(self, "room_on_item"):
+            room = c["room_mode"]
+            self.room_on_item.state = room not in ("none", "off")
+            self.room_off_item.state = room == "off"
+            self.room_follow_menu.state = room in FOLLOW_MODES
+            self.room_color_menu.state = room == "color"
+            self.room_effect_menu.state = room == "effect"
+            for keys, value, item in self.room_colors:
+                item.state = room == "color" and all(c[k] == value for k in keys)
         self.login_item.state = os.path.exists(LAUNCH_AGENT)
         self._set_icon()
 
@@ -253,9 +360,15 @@ class GoveeColorApp(rumps.App):
             self._icon_done = True
             self._set_icon()
         status = self.engine.status
-        if self.engine.needs_permission and self.cfg["mode"] == "sync":
-            status = "Needs Screen Recording permission (Sync Settings)"
-        self.status_item.title = status
+        room_status = self.engine.room.status or "Starting..."
+        if self.engine.needs_permission:
+            needed = "Needs Screen Recording permission (Sync Settings)"
+            if self.cfg["mode"] == "sync":
+                status = needed
+            if self.engine.room.wants_screen:
+                room_status = needed
+        self.status_item.title = f"TV LIGHTS (Govee): {status}"
+        self.room_status.title = f"ROOM LIGHTS (Cync): {room_status}"
         if self._dirty:
             self._dirty = False
             save_config(self.cfg)
@@ -291,9 +404,14 @@ class GoveeColorApp(rumps.App):
             self.cfg["mode"] = "color"
             self._changed()
 
+        self._open_picker(self.cfg["color"], on_color)
+
+    def _open_picker(self, start, on_color):
+        """Show the macOS color picker; on_color runs for each color while dragging."""
         self._color_target = _ColorTarget.alloc().initWithCallback_(on_color)
         panel = NSColorPanel.sharedColorPanel()
-        r, g, b = self.cfg["color"]
+        panel.setTarget_(None)  # so setting the color doesn't reach the previous user
+        r, g, b = start
         panel.setColor_(NSColor.colorWithSRGBRed_green_blue_alpha_(r / 255, g / 255, b / 255, 1.0))
         panel.setTarget_(self._color_target)
         panel.setAction_("colorChanged:")
@@ -301,7 +419,39 @@ class GoveeColorApp(rumps.App):
         panel.setShowsAlpha_(False)
         NSApp.activateIgnoringOtherApps_(True)
         panel.makeKeyAndOrderFront_(None)
-        on_color(self.cfg["color"])
+        on_color(list(start))
+
+    # ---- room lights ----
+    def _set_room(self, mode):
+        if mode not in ("none", "off"):
+            self.cfg["room_last"] = mode
+        self._set("room_mode", mode)
+
+    def _room_on(self, _):
+        self._set_room(self.cfg["room_last"])
+
+    def _set_room_color(self, keys, value):
+        for k in keys:
+            self.cfg[k] = value
+        self._set_room("color")
+
+    def _set_room_effect(self, name):
+        self.cfg["room_effect"] = name
+        self._set_room("effect")
+
+    def _pick_room_color(self, keys):
+        start = self.cfg[keys[0]]
+        if not isinstance(start, list):
+            start = [255, 147, 41]
+        self._open_picker(start, lambda rgb: self._set_room_color(keys, rgb))
+
+    def _on_room_speed(self, s):
+        self._set("room_effect_speed", round(s.value / 10) / 10)
+
+    def _everything_off(self, _):
+        if self.cfg["room_mode"] != "none":
+            self.cfg["room_mode"] = "off"
+        self._set_mode("off")
 
     def _on_brightness(self, s):
         self._set("brightness", round(s.value) / 100)
@@ -330,6 +480,49 @@ class GoveeColorApp(rumps.App):
 
     def _on_delay(self, s):
         self._set("delay_ms", int(round(s.value / 10) * 10))
+
+    def _on_room_brightness(self, s):
+        self._set("room_brightness", round(s.value) / 100)
+
+    def _on_room_fade(self, s):
+        self._set("room_fade", round(s.value) / 10)
+
+    def _room_setup(self, _):
+        """Ask which colors show up, to find the Bluetooth address commands need. Only needed
+        when the bulbs don't report it; trying wrong ones does nothing."""
+        room = self.engine.room
+        NSApp.activateIgnoringOtherApps_(True)
+        if not room.needs_setup:
+            rumps.alert("Lamp Setup", "Nothing to finish right now. If the lamp isn't working, pick "
+                        "a color for it, wait for the status in the menu's Room Lights section, "
+                        f"then try again.\n\nStatus: {room.status}")
+            return
+        colors = [("GREEN", (0, 255, 0)), ("RED", (255, 0, 0)), ("BLUE", (0, 0, 255))]
+        asked = 0
+
+        def works(addresses):
+            nonlocal asked
+            name, rgb = colors[asked % 3]
+            asked += 1
+            if not room.try_addresses(addresses, rgb):
+                raise ConnectionError
+            return rumps.alert("Lamp Setup", f"Did any of the bulbs turn {name}?",
+                               ok="Yes", cancel="No") == 1
+
+        options = list(room.mesh.guesses)
+        try:
+            if not works(options):
+                rumps.alert("Lamp Setup", "The lamp isn't responding. Check it's switched on, close "
+                            "the Cync app, and try again.")
+                return
+            while len(options) > 1:
+                cut = 1 if asked == 1 else len(options) // 2  # the first is the likeliest
+                options = options[:cut] if works(options[:cut]) else options[cut:]
+        except ConnectionError:
+            rumps.alert("Lamp Setup", "The lamp disconnected. Try again in a moment.")
+            return
+        room.use_address(options[0])
+        self._changed()
 
     def _toggle_letterbox(self, _):
         self._set("skip_letterbox", not self.cfg["skip_letterbox"])
@@ -366,8 +559,10 @@ class GoveeColorApp(rumps.App):
     def _quit(self, _):
         save_config(self.cfg)  # saved first, so the next launch resumes this mode
         self.cfg["mode"] = "off"  # quitting turns the light off
+        self.engine.room.hand_back()
         import time
         time.sleep(0.4)  # let the engine send power-off before disconnecting
+        self.engine.room.wait_released(3)  # and put the room lights back
         self.engine.stop()
         rumps.quit_application()
 
