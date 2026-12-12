@@ -14,7 +14,8 @@ reverse-engineered; Govee doesn't document it.
 | Command | Bytes | Notes |
 |---|---|---|
 | Power | `33 01 01` / `33 01 00` | |
-| Brightness | `33 04 <0-255>` | GoveeColor keeps this at max and scales RGB instead |
+| Brightness | `33 04 <1-100>` | GoveeColor keeps this at max and scales RGB instead. Older models use 0-255, but anything over 100 overflows on newer ones such as the H6199, which turns orange green |
+| Segment brightness | `33 05 15 02 <1-100> <mask lo> <mask hi>` | "Relative brightness" in the Govee app. Stored in the light, so GoveeColor resets it to 100 |
 | Segment color | `33 05 15 01 RR GG BB 00 00 00 00 00 <mask lo> <mask hi>` | mask bit *i* = segment *i* (H6199: 15 segments, `FF 7F` = all) |
 | Single color | `33 05 02 RR GG BB` or `33 05 0D RR GG BB` | older / other models; the H6199 ignores these |
 | Keep-alive | `AA 01` | sent every 2 s |
@@ -24,6 +25,7 @@ One packet sets one color, so GoveeColor groups segments that want (nearly) the 
 into one mask and sends the biggest differences first, within a packets-per-second budget.
 
 Sources: [homebridge-govee `ble-protocol.js`](https://github.com/homebridge-plugins/homebridge-govee),
+[NecroKote/pygovee-h6199-ble](https://github.com/NecroKote/pygovee-h6199-ble) (brightness ranges),
 [lasswellt/govee-homeassistant protocol reference](https://github.com/lasswellt/govee-homeassistant/blob/master/docs/govee-protocol-reference.md).
 
 ## LAN (`goveecolor/lan.py`)
