@@ -5,10 +5,11 @@ Protocol (community reverse-engineered; see homebridge-govee and lasswellt/govee
   write    00010203-0405-0607-0809-0a0b0c0d2b11   (write without response)
   every packet is 20 bytes: 0x33, cmd, payload..., zero padding, XOR of bytes 0-18 at byte 19
     power        33 01 01|00
-    brightness   33 04 <0-255>
+    brightness   33 04 <1-100> on segmented lights, <0-255> on older ones
     color modes  33 05 02 R G B                         (classic single color)
                  33 05 0D R G B                         (alt single color)
                  33 05 15 01 R G B 00x5 <mask, 2B LE>   (segmented: color the masked segments)
+                 33 05 15 02 <1-100> <mask, 2B LE>      (segmented: their relative brightness)
     keep-alive   AA 01                                  (every ~2s)
 
 Bluetooth is slow compared with the LAN protocol: one packet sets ONE color on a group of
@@ -43,8 +44,17 @@ def power_pkt(on):
     return packet(0x33, 0x01, 1 if on else 0)
 
 
-def brightness_pkt(level):
-    return packet(0x33, 0x04, max(0, min(255, int(level))))
+def full_brightness_pkts(mode):
+    """Packets for full brightness, so that colors alone set how bright the light is.
+
+    Segmented lights count to 100. Sending them more overflows: bright channels wrap around to
+    dark, so orange turns green. Each segment also keeps its own brightness, which the Govee app
+    can change, so those are reset too.
+    """
+    if mode == "segments":
+        return {"brightness": packet(0x33, 0x04, 100),
+                "segments": packet(0x33, 0x05, 0x15, 0x02, 100, 0xFF, 0x7F)}
+    return {"brightness": packet(0x33, 0x04, 255)}
 
 
 def color_pkt(rgb, mode="segments", mask=0x7FFF):
@@ -203,8 +213,9 @@ class BleLights:
             self._connected_once.set()
             with self._lock:  # repaint everything and restore power/brightness after a reconnect
                 self._shown[:] = -999.0
-                self._queue = list(self._sticky.values()) + [
-                    p for p in self._queue if p not in self._sticky.values()]
+                # (while off, only the power packet: the others can switch the light back on)
+                sticky = [p for k, p in self._sticky.items() if self.powered or k == "power"]
+                self._queue = sticky + [p for p in self._queue if p not in self._sticky.values()]
             await self._loop(client, disconnected)
         self.connected = False
         if not self._stop.is_set():

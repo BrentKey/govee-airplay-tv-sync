@@ -47,7 +47,8 @@ class BleOutput:
     def power(self, on):
         self.lights.set_power(on)
         if on:
-            self.lights.send_raw(self.ble.brightness_pkt(255), sticky="brightness")
+            for kind, pkt in self.ble.full_brightness_pkts(self.lights.mode).items():
+                self.lights.send_raw(pkt, sticky=kind)
 
     def raw(self, pkt):
         self.lights.send_raw(pkt)
