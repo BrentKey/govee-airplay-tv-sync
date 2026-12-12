@@ -232,8 +232,12 @@ Cync Direct Connect full-color A19 bulbs. Newer models that use a different mesh
 - **Dim While the TV Is On:** a dim, warm color.
 
 **Center Bulb** (in Room Settings) applies to any bulb with "center" in its Cync name. While
-following the TV or changing colors, it can match the others, show a second color or the opposite
-color, or stay warm.
+following the TV or changing colors, it can match the others, show the opposite color, or stay
+warm. **A Second Color When It Fits** gives it the picture's second color when there clearly is
+one, and otherwise matches the others.
+
+**Fade** sets how gradually the bulbs change. Raise it if that's distracting. It doesn't affect
+**Match the TV Lights**, which always keeps up with them.
 
 To use the Cync app instead, choose **Room Settings > Let the Cync App Control It**.
 

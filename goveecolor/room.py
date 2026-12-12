@@ -28,7 +28,7 @@ FOLLOW_MODES = SCREEN_MODES + ("match",)            # "match" needs the TV light
 def vivid(color):
     """Scale a color so its strongest channel is 255; None if it's basically black."""
     peak = float(np.max(color))
-    return None if peak < 8 else np.asarray(color, dtype=np.float32) * (255.0 / peak)
+    return None if peak < 14 else np.asarray(color, dtype=np.float32) * (255.0 / peak)
 
 
 def turn_hue(color, turn):
@@ -46,76 +46,134 @@ def hue_gap(a, b):
     return np.abs((a - b + np.pi) % (2 * np.pi) - np.pi)
 
 
-def top_colors(zones, previous=None):
-    """The two most noticeable colors of the picture: (first, second, first's hue).
+HUES = np.arange(24) * (2 * np.pi / 24)
+
+
+def strongest_hue(hue, weight, previous):
+    score = (weight[:, None] * np.clip(1 - hue_gap(hue[:, None], HUES) / 0.7, 0, 1)).sum(axis=0)
+    if previous is not None:  # so evenly matched colors don't keep trading places
+        score = score * np.where(hue_gap(HUES, previous) < 0.4, 1.4, 1.0)
+    return float(HUES[int(score.argmax())])
+
+
+def top_colors(zones, previous=(None, None)):
+    """The picture's two most noticeable colors: (first, second, (their hues), second's share).
 
     Averaging everything would turn a half-red, half-blue scene magenta, so this finds the
-    strongest hue and averages only areas near it. `previous` (the last hue) gets a bonus, so
-    two evenly matched colors don't keep trading places.
+    strongest hue and averages only areas near it. The second color is None, with a share of 0,
+    if nothing is clearly different from the first. share is how much of the picture's
+    colorfulness it accounts for (0..1). previous: the last hues, which get a bonus.
     """
     chroma = np.ptp(zones, axis=1)
     if chroma.mean() < 8:  # nearly black and white
-        mean = zones.mean(axis=0)
-        return mean, mean, None
+        return zones.mean(axis=0), None, (None, None), 0.0
     hue = hue_angle(zones)
-    centers = np.arange(24) * (2 * np.pi / 24)
-    score = (chroma[:, None] * np.clip(1 - hue_gap(hue[:, None], centers) / 0.7, 0, 1)).sum(axis=0)
-    if previous is not None:
-        score = score * np.where(hue_gap(centers, previous) < 0.4, 1.4, 1.0)
-    best = centers[int(score.argmax())]
-    near = np.where(hue_gap(hue, best) < 0.8, chroma, 0)
+    first_hue = strongest_hue(hue, chroma, previous[0])
+    near = np.where(hue_gap(hue, first_hue) < 0.8, chroma, 0)
     first = (zones * near[:, None]).sum(axis=0) / max(near.sum(), 1e-6)
-    far = np.where(hue_gap(hue, best) > 1.0, chroma, 0)
-    if far.sum() > 0.12 * chroma.sum():
-        other = centers[int((far[:, None] * np.clip(
-            1 - hue_gap(hue[:, None], centers) / 0.7, 0, 1)).sum(axis=0).argmax())]
-        far = np.where(hue_gap(hue, other) < 0.8, far, 0)
-        second = (zones * far[:, None]).sum(axis=0) / max(far.sum(), 1e-6)
-    else:
-        second = turn_hue(first, 1 / 12)
-    return first, second, best
+    far = np.where(hue_gap(hue, first_hue) > 1.0, chroma, 0)
+    if far.sum() < 0.1 * chroma.sum():
+        return first, None, (first_hue, None), 0.0
+    second_hue = strongest_hue(hue, far, previous[1])
+    far = np.where(hue_gap(hue, second_hue) < 0.8, far, 0)
+    second = (zones * far[:, None]).sum(axis=0) / max(far.sum(), 1e-6)
+    return first, second, (first_hue, second_hue), float(far.sum() / chroma.sum())
 
 
-def scene_colors(mode, center, zones, sides, cfg, previous=None):
-    """For modes that follow something: ((color, level) for the outer bulbs, the same for the center bulb, the main hue).
+class Lasting:
+    """A value that only changes once the new one has held for a while."""
 
-    zones: (N, 3) colors the TV lights are showing; sides: which side each zone is on.
-    color is full-strength RGB, or None to keep the last hue. level is 0..1.
-    """
-    hue = None
-    base = float(cfg["room_brightness"])
-    if mode == "dim":
-        outer, level = WARM, base
-        second = WARM
-    else:
+    def __init__(self, value, same=lambda a, b: a == b):
+        self.value, self.same = value, same
+        self.waiting = None
+
+    def update(self, new, seconds, dt):
+        if self.same(new, self.value):
+            self.value, self.waiting = new, None  # (may have drifted a little)
+        elif self.waiting is None or not self.same(new, self.waiting[0]):
+            self.waiting = [new, dt]
+        else:
+            self.waiting[1] += dt
+        if self.waiting and self.waiting[1] >= seconds:
+            self.value, self.waiting = self.waiting[0], None
+        return self.value
+
+
+class SceneColors:
+    """Picks the bulbs' colors from the picture, ignoring changes that don't last."""
+
+    def __init__(self):
+        self.hues = (None, None)
+        self.rest_hues = (None, None)
+        self.main = None  # the main hue, once it has lasted
+        self.two = Lasting(False)
+
+    def update(self, mode, center, zones, sides, cfg, dt):
+        """((color, level) for the outer bulbs, the same for the center bulb).
+
+        zones: (N, 3) colors of the picture; sides: which side each zone is on. color is
+        full-strength RGB, or None to keep the last color. level is 0..1.
+        """
+        base = float(cfg["room_brightness"])
+        if mode == "dim":
+            mid = {"opposite": turn_hue(WARM, 0.5)}.get(center, WARM)
+            return (WARM, base), (mid, base)
         pick = zones
         if mode == "left":
-            mask = np.array([s == "left" for s in sides])
+            mask = np.array([side == "left" for side in sides])
             pick = zones[mask] if mask.any() else zones
-        outer, second, hue = top_colors(pick, previous)
+        outer, second, self.hues, share = top_colors(pick, self.hues)
         if mode == "left":  # the second color comes from the rest of the picture
-            second = max(top_colors(zones)[:2], key=lambda c: float(hue_gap(
-                hue_angle(np.asarray(c)), hue_angle(np.asarray(outer)))))
+            a, b, self.rest_hues, rest_share = top_colors(zones, self.rest_hues)
+            second, share = None, 0.0
+            first_hue = hue_angle(outer)
+            for c, part in ((a, 1 - rest_share), (b, rest_share)):
+                if c is not None and np.ptp(c) > 8 and hue_gap(hue_angle(c), first_hue) > 1.0:
+                    second, share = c, part
+                    break
         peak = min(1.0, float(outer.max()) / 255)
+
+        # A brief flash of another color isn't worth changing for: keep the last color.
+        hue = self.hues[0]
+        if self.main is None:
+            self.main = Lasting(hue, lambda a, b: a == b or (
+                a is not None and b is not None and hue_gap(a, b) < 0.5))
+        self.main.update(hue, min(2.0, float(cfg["room_fade"]) / 3), dt)
+        hold = mode != "match" and self.main.waiting is not None
+
+        # Two colors only when the second is a real part of the picture, is bright enough to
+        # notice, and lasts. It's harder to start than to keep, so it doesn't come and go.
+        enough, bright = (0.15, 0.25) if self.two.value else (0.25, 0.4)
+        fits = second is not None and share >= enough and np.max(second) >= bright * outer.max()
+        two = self.two.update(bool(fits), 2.0, dt)
+        if not two:
+            second = outer
+        # (if two colors are showing but this frame has no second one, keep the last)
+
         if mode == "match":
             level = float(cfg["brightness"]) * peak
         else:  # follow the scene's brightness, but gently
             level = base * (0.4 + 0.6 * peak)
         if mode == "contrast":
-            outer, second = turn_hue(outer, 0.5), turn_hue(second, 0.5)
-    mid = {"second": second, "opposite": turn_hue(outer, 0.5), "warm": WARM}.get(center, outer)
-    return (vivid(outer), level), (vivid(mid), level), hue
+            outer = turn_hue(outer, 0.5)
+            second = None if second is None else turn_hue(second, 0.5)
+        mid = {"second": second, "opposite": turn_hue(outer, 0.5), "warm": WARM}.get(center, outer)
+        outer, mid = (None if c is None else vivid(c) for c in (outer, mid))
+        if hold:
+            outer = None
+            mid = mid if center == "warm" else None
+        return (outer, level), (mid, level)
 
 
 def chosen_color(value):
     """A color setting: [r, g, b], or {"white": 1..100} for the bulbs' real white (as an int)."""
     if isinstance(value, dict):
         return int(np.clip(value.get("white", 30), 1, 100))
-    return vivid(value) if max(value) >= 8 else WARM
+    return vivid(value) if max(value) >= 14 else WARM
 
 
 def effect_colors(zones, center, cfg):
-    """Color-changing modes: the same shape as scene_colors, without the hue."""
+    """Color-changing modes: the same shape as SceneColors.update."""
     outer, second = zones[0], zones[len(zones) // 2]
     mid = {"second": second, "opposite": turn_hue(outer, 0.5), "warm": WARM}.get(center, outer)
     base = float(cfg["room_brightness"])
@@ -204,24 +262,24 @@ class RoomLights:
             return False
         return mode not in FOLLOW_MODES or self._scene(mode) is not None
 
-    def _looks(self, mode, hue, dt):
-        """What to show: (outer bulbs, center bulb, hue), or None if there's nothing to follow."""
+    def _looks(self, mode, picker, dt):
+        """What to show: (outer bulbs, center bulb), or None if there's nothing to follow."""
         cfg = self.cfg
         if not self._active(mode):
             return None
         if mode == "color":
             level = float(cfg["room_brightness"])
             return ((chosen_color(cfg["room_color"]), level),
-                    (chosen_color(cfg["room_color_center"]), level), None)
+                    (chosen_color(cfg["room_color_center"]), level))
         if mode == "effect":
             name = cfg["room_effect"]
             if self._effect is None or self._effect[0] != name:
                 self._effect = [name, make_effect(name), time.monotonic() % 1000]
             self._effect[2] += dt * float(cfg["room_effect_speed"])
             zones = self._effect[1].render(self._effect[2], 36, cfg).astype(np.float32)
-            return (*effect_colors(zones, cfg["room_center"], cfg), None)
+            return effect_colors(zones, cfg["room_center"], cfg)
         scene = self._scene(mode)
-        return scene and scene_colors(mode, cfg["room_center"], *scene, cfg, hue)
+        return scene and picker.update(mode, cfg["room_center"], *scene, cfg, dt)
 
     def _run(self):
         try:
@@ -295,7 +353,7 @@ class RoomLights:
         center = str(cfg["room_center_name"]).lower()
         shown = {}    # light id -> (rgb, level) last sent
         current = {}  # light id -> [rgb, level] mid-fade
-        powered, hue = False, None
+        powered, picker = False, SceneColors()
         was_mode, mode_began = cfg["room_mode"], float("-inf")
         refreshed = last = time.monotonic()
         while not self._stopping:
@@ -305,7 +363,7 @@ class RoomLights:
                 return
             now = time.monotonic()
             dt, last = now - last, now
-            looks = self._looks(mode, hue, dt)
+            looks = self._looks(mode, picker, dt)
             if mode != was_mode:
                 was_mode, mode_began = mode, now
             if looks is None and mode in FOLLOW_MODES and not self._handing_back \
@@ -327,7 +385,7 @@ class RoomLights:
             again = now - refreshed > 15
             if again:
                 refreshed = now
-            outer, mid, hue = looks
+            outer, mid = looks
             await self._step(lights, center, outer, mid, current, shown, dt, again)
             rate = max(0.5, min(4.0, float(cfg["room_updates_per_sec"])))
             end = now + 1 / rate
@@ -343,22 +401,34 @@ class RoomLights:
     async def _step(self, lights, center, outer, mid, current, shown, dt, again):
         """Fade each bulb one step toward its color, sending only what changed."""
         mode = self.cfg["room_mode"]
+        # Match keeps up with the TV lights; the other modes drift, at the Fade setting.
         tau = {"match": 0.5, "color": 0.2}.get(mode) or max(0.1, float(self.cfg["room_fade"]))
-        a = 1.0 - float(np.exp(-dt / tau))
+        gentle = mode not in ("match", "color")  # two stages, below, of half each
+        a = 1.0 - float(np.exp(-dt / (tau / 2 if gentle else tau)))
         colors, levels = [], []
         for light in lights:
             lid = light["id"]
             color, level = mid if center and center in light["name"].lower() else outer
             level *= 100
-            was = current.get(lid)
+            was = current.get(lid)  # (halfway color, halfway level, color, level)
             if was is None:
-                was = (WARM if color is None else color, level)
-            if color is None:
-                color = was[0]
-            elif mode != "color" and not isinstance(color, int) and not isinstance(was[0], int):
-                color = was[0] + (color - was[0]) * a  # fade; picked colors change at once
-            level = was[1] + (level - was[1]) * a
-            current[lid] = (color, level)
+                start = WARM if color is None else color
+                was = (start, level, start, level)
+            half, half_level, now_color, now_level = was
+            if mode == "color" or isinstance(color, int) or (color is not None and isinstance(half, int)):
+                half = now_color = color  # picked colors change at once
+            else:
+                # Chasing a point that is itself fading starts gently instead of with a jump.
+                if color is not None:
+                    half = half + (color - half) * a if gentle else color
+                if isinstance(now_color, int) or isinstance(half, int):
+                    now_color = half
+                else:
+                    now_color = now_color + (half - now_color) * a
+            half_level = half_level + (level - half_level) * a if gentle else level
+            now_level += (half_level - now_level) * a
+            current[lid] = (half, half_level, now_color, now_level)
+            color, level = now_color, now_level
 
             if isinstance(color, int):
                 command = (5, color)

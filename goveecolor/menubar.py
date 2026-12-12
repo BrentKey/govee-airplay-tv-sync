@@ -38,7 +38,7 @@ ROOM_FOLLOW = [("mood", "Whole Picture"), ("left", "Left Edge of the Picture"),
                ("contrast", "Opposite Colors"), ("match", "Match the TV Lights"),
                ("dim", "Dim While the TV Is On")]
 ROOM_WHITES = [("Warm White", 10), ("Soft White", 30), ("Neutral White", 60), ("Daylight", 100)]
-ROOM_CENTERS = [("same", "Same as the Others"), ("second", "A Second Color"),
+ROOM_CENTERS = [("same", "Same as the Others"), ("second", "A Second Color When It Fits"),
                 ("opposite", "Opposite Color"), ("warm", "Always Warm")]
 ROOM_AFTERS = [("white", "Switch to White"), ("off", "Turn Off"), ("keep", "Stay As It Is")]
 
@@ -244,7 +244,7 @@ class GoveeColorApp(rumps.App):
         self.room_settings = settings = rumps.MenuItem("Room Lights Settings")
         self.room_fade_label = self._label("Room Fade")
         settings.add(self.room_fade_label)
-        settings.add(self._slider(cfg["room_fade"] * 10, 3, 80, self._on_room_fade))
+        settings.add(self._slider(cfg["room_fade"] * 10, 3, 150, self._on_room_fade))
         center = rumps.MenuItem("Center Bulb (Follow & Changing)")
         choices(center, "room_center", ROOM_CENTERS)
         settings.add(center)
