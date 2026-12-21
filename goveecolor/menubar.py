@@ -124,6 +124,9 @@ class GoveeColorApp(rumps.App):
         self.sync_menu.add(self._slider(cfg["saturation"] * 100, 50, 200, self._on_saturation))
         self.sync_menu.add(self.delay_label)
         self.sync_menu.add(self._slider(cfg["delay_ms"], 0, 1000, self._on_delay))
+        self.boost_label = self._label("Dark Scene Boost")
+        self.sync_menu.add(self.boost_label)
+        self.sync_menu.add(self._slider(cfg["dark_boost"] * 10, 10, 40, self._on_boost))
         self.glow_label = self._label("Minimum Glow")
         self.sync_menu.add(self.glow_label)
         self.sync_menu.add(self._slider(cfg["min_glow"] * 100, 0, 30, self._on_glow))
@@ -206,6 +209,8 @@ class GoveeColorApp(rumps.App):
         c = self.cfg
         self.brightness_label.title = f"Brightness  {round(c['brightness'] * 100)}%"
         self.smooth_label.title = f"Smoothness  {c['smooth_time']:.2f} s"
+        boost = c["dark_boost"]
+        self.boost_label.title = f"Dark Scene Boost  {'off' if boost <= 1 else f'up to {boost:.1f}x'}"
         self.glow_label.title = f"Minimum Glow  {round(c['min_glow'] * 100)}%  (dark scenes)"
         self.fade_label.title = f"Dark Fade  {c['fade_out_time']:.1f} s  (bright to dark)"
         rate = c["max_brightness_change"]
@@ -308,6 +313,9 @@ class GoveeColorApp(rumps.App):
 
     def _on_smoothing(self, s):
         self._set("smooth_time", round(s.value) / 100)
+
+    def _on_boost(self, s):
+        self._set("dark_boost", round(s.value) / 10)
 
     def _on_glow(self, s):
         self._set("min_glow", round(s.value) / 100)

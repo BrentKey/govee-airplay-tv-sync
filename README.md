@@ -31,7 +31,7 @@ Mac ──AirPlay (extended display)──▶ Apple TV ──HDMI──▶ TV
  │
  └─ ScreenCaptureKit: a tiny 160px-wide copy of the TV display, 30 fps (scaled on the GPU)
       → per-LED edge zones (black bars trimmed, with hysteresis so the crop doesn't flicker)
-      → spike filter → saturation / gamma → sync delay → minimum glow
+      → dark scene boost → spike filter → saturation / gamma → sync delay → minimum glow
       → blur → smoothing (slow fade-out, brightness speed limit)
       → Bluetooth LE: one packet per group of same-colored segments ──▶ Govee light
         (or LAN: UDP "razer" per-segment frames)
@@ -105,6 +105,7 @@ Turn on **Launch at Login** in the menu to have it start with your Mac.
 | **Blur** | Blends neighboring areas. 0% = sharp regions, 100% = the whole strip one color. |
 | **Sync Settings → Saturation** | Punch up (or tone down) colors taken from the screen. |
 | **Sync Settings → Delay** | AirPlay shows video a little after the Mac does. If the lights change *before* the TV, raise this (100–300 ms is typical). |
+| **Sync Settings → Dark Scene Boost** | Brightens shows that are dark at the edges of the picture, so they don't sit at Minimum Glow in dull colors. Far left = off. |
 | **Sync Settings → Minimum Glow** | Dark scenes keep this much light, in the colors the scene recently had, instead of going black. |
 | **Sync Settings → Dark Fade** | How slowly lights fade when the picture gets darker, so bright-to-dark cuts aren't jarring. |
 | **Sync Settings → Brightness Speed Limit** | Caps how fast brightness can change, so flashes and strobing can't make the lights flicker. Lower = calmer; far right = off. |
@@ -174,13 +175,19 @@ or a flash to white would still flash the lights. The speed limit flattens those
 still lets color changes stay quick. Lower it (0.5–1) for very gentle lights in action movies.
 The far right turns it off.
 
-### Dark scenes: Dark Fade and Minimum Glow
+### Dark scenes: Dark Scene Boost, Dark Fade and Minimum Glow
 
+- **Dark Scene Boost** works like a camera's auto exposure. When a show is dark at the edges of
+  the picture, as moody dramas often are, it brightens it by up to the amount set (default 3x)
+  before anything else. It changes over several seconds, so it follows the show rather than
+  each shot, and backs off within a second when a bright scene starts. Bright shows aren't
+  affected.
 - **Dark Fade** sets a separate, slower time (default 1.5 s) used only when an area is getting
   *darker*. A cut to a dark scene eases down instead of snapping off. Brightening still uses
   Smoothness.
 - **Minimum Glow** means dark scenes never go fully off. Areas keep a dim glow in the color the
-  scene recently had, instead of going black or grey.
+  scene recently had, instead of going black or grey. Areas that are nearly black blend
+  toward that recent color, rather than switching to it.
 
 ### Where to start
 
@@ -190,6 +197,7 @@ The far right turns it off.
 | Laggy, behind the action | Smoothness about 0.2 s, and keep the speed limit on |
 | Blocky or busy | Blur about 50%, or Sample Area 18–20% |
 | Colors don't match that side of the screen | Sample Area about 8%, less Blur |
+| Dull or too dark in dark shows | More Dark Scene Boost |
 | Too dark in night scenes | More Minimum Glow, a longer Dark Fade |
 | Changing before the picture does | More Delay |
 
@@ -242,6 +250,7 @@ Everything in `config.json` (the menu covers the common ones):
 | `fade_out_time` | `1.5` | Sync: seconds for zones getting darker |
 | `max_brightness_change` | `1.5` | Sync: max brightness change per second (1 = full range); 0 = off |
 | `spike_filter` | `0.4` | Sync: damp one-frame flashes (0 = off, 0.7 = strong) |
+| `dark_boost` | `3.0` | Sync: brighten dark shows by up to this many times (1 = off) |
 | `min_glow` | `0.06` | Sync: minimum light in dark scenes (0 to 0.3), in the scene's recent hue |
 | `blur` | `0.15` | 0 (sharp) to 1 (one color) |
 | `saturation` | `1.25` | Sync: color boost |
@@ -257,7 +266,7 @@ Everything in `config.json` (the menu covers the common ones):
 | `ble_segments` | `15` | Segments the light accepts over Bluetooth |
 | `ble_color_mode` | `"segments"` | `segments` (per-segment), or `02` / `0d` for single-color-only models |
 | `ble_packets_per_sec` | `40` | Bluetooth send budget; lower if the light stutters |
-| `ble_group_tolerance` | `18` | Segments with colors this close share one packet |
+| `ble_group_tolerance` | `18` | Segments with colors this close share one packet (less for dim colors) |
 | `device_ip` | `""` | LAN: the light's IP (`discover` fills it in) |
 
 ## Troubleshooting
@@ -272,6 +281,7 @@ Everything in `config.json` (the menu covers the common ones):
 | Lights run ahead of the picture | Raise **Delay** in Sync Settings. |
 | Flickery or too busy in fast scenes | See [Tuning the sync look](#tuning-the-sync-look). Raise **Smoothness**, lower **Brightness Speed Limit**, raise **Blur**, or pick a wider **Sample Area**. |
 | Lights go dark in night scenes | Raise **Minimum Glow** and/or **Dark Fade**. |
+| Dull, brownish colors in dark shows | Raise **Dark Scene Boost**. |
 | Colors are a bit off | Run `python -m goveecolor swatches` and adjust `white_balance`. |
 
 ## Devices

@@ -263,8 +263,11 @@ class BleLights:
                 return None
             self._shown[:] = color
             return color_pkt(color, self.mode)
-        # group every out-of-date segment that wants (roughly) this color into one packet
-        close = np.abs(target - color).max(axis=1) <= self.tol
+        # Group every out-of-date segment that wants (roughly) this color into one packet.
+        # "Roughly" shrinks for dim colors: a fixed amount is a big difference when dim, and
+        # segments would visibly jump to the group's color and back.
+        tol = max(2.0, self.tol * float(color.max()) / 255)
+        close = np.abs(target - color).max(axis=1) <= tol
         group = close & (err > 2)
         group[worst] = True
         mask = 0

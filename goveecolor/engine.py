@@ -254,6 +254,7 @@ class Engine:
         borders = C.BorderTracker()
         spikes = C.SpikeFilter()
         glow = C.Glow()
+        boost = C.DarkBoost()
 
         while not self._stop.is_set():
             cfg = self.cfg
@@ -267,7 +268,7 @@ class Engine:
                 zones = C.build_zones(cfg["layout"])
                 current, target = None, None
                 pending.clear()
-                spikes, glow = C.SpikeFilter(), C.Glow()
+                spikes, glow, boost = C.SpikeFilter(), C.Glow(), C.DarkBoost()
 
             mode = cfg["mode"]
             if mode != self._mode:
@@ -289,9 +290,11 @@ class Engine:
                 else:
                     img, ft = self._cap.latest()
                     if img is not None and ft != last_frame_t:
+                        frame_dt = min(ft - last_frame_t, 0.5) if last_frame_t else 0.0
                         last_frame_t = ft
                         src = borders.update(img) if cfg["skip_letterbox"] else img
                         cols = C.zone_colors(src, zones, cfg["edge_depth"])
+                        cols = boost.update(cols, float(cfg["dark_boost"]), frame_dt)
                         cols = spikes.update(cols, float(cfg["spike_filter"]))
                         pending.append((ft, C.grade_screen(cols, cfg)))
                     delay = cfg["delay_ms"] / 1000.0
