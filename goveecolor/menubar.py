@@ -34,7 +34,8 @@ COLOR_PRESETS = [
 
 DEPTHS = [("Narrow (edges only)", 0.06), ("Medium", 0.12), ("Wide", 0.22), ("Very wide", 0.35)]
 
-ROOM_FOLLOW = [("mood", "Whole Picture"), ("left", "Left Edge of the Picture"),
+ROOM_FOLLOW = [("scene", "Scene Mood (Changes Rarely)"), ("mood", "Whole Picture"),
+               ("left", "Left Edge of the Picture"),
                ("contrast", "Opposite Colors"), ("match", "Match the TV Lights"),
                ("dim", "Dim While the TV Is On")]
 ROOM_WHITES = [("Warm White", 10), ("Soft White", 30), ("Neutral White", 60), ("Daylight", 100)]
@@ -133,6 +134,9 @@ class GoveeColorApp(rumps.App):
         self.sync_menu.add(self._slider(cfg["saturation"] * 100, 50, 200, self._on_saturation))
         self.sync_menu.add(self.delay_label)
         self.sync_menu.add(self._slider(cfg["delay_ms"], 0, 1000, self._on_delay))
+        self.boost_label = self._label("Dark Scene Boost")
+        self.sync_menu.add(self.boost_label)
+        self.sync_menu.add(self._slider(cfg["dark_boost"] * 10, 10, 40, self._on_boost))
         self.glow_label = self._label("Minimum Glow")
         self.sync_menu.add(self.glow_label)
         self.sync_menu.add(self._slider(cfg["min_glow"] * 100, 0, 30, self._on_glow))
@@ -212,6 +216,11 @@ class GoveeColorApp(rumps.App):
             item = rumps.MenuItem(label, callback=lambda _, m=mode: self._set_room(m))
             self.room_items["room_mode", mode] = item
             self.room_follow_menu.add(item)
+        self.room_follow_menu.add(rumps.separator)
+        self.room_hold_label = self._label("Scene Mood")
+        self.room_follow_menu.add(self.room_hold_label)
+        self.room_follow_menu.add(
+            self._slider(cfg["room_scene_hold"], 15, 180, self._on_room_hold))
 
         self.room_color_menu = rumps.MenuItem("Room Solid Color")
         for title, keys in (("All Bulbs", ("room_color", "room_color_center")),
@@ -299,6 +308,8 @@ class GoveeColorApp(rumps.App):
         c = self.cfg
         self.brightness_label.title = f"Brightness  {round(c['brightness'] * 100)}%"
         self.smooth_label.title = f"Smoothness  {c['smooth_time']:.2f} s"
+        boost = c["dark_boost"]
+        self.boost_label.title = f"Dark Scene Boost  {'off' if boost <= 1 else f'up to {boost:.1f}x'}"
         self.glow_label.title = f"Minimum Glow  {round(c['min_glow'] * 100)}%  (dark scenes)"
         self.fade_label.title = f"Dark Fade  {c['fade_out_time']:.1f} s  (bright to dark)"
         rate = c["max_brightness_change"]
@@ -309,6 +320,8 @@ class GoveeColorApp(rumps.App):
         self.sat_label.title = f"Saturation  {round(c['saturation'] * 100)}%"
         self.room_bright_label.title = f"Room Brightness  {round(c['room_brightness'] * 100)}%"
         self.room_fade_label.title = f"Fade  {c['room_fade']:.1f} s"
+        self.room_hold_label.title = (
+            f"Scene Mood Changes  at most every {round(c['room_scene_hold'])} s")
         self.room_speed_label.title = f"Speed  {c['room_effect_speed']:.1f}x"
         self.delay_label.title = f"Delay  {int(c['delay_ms'])} ms  (raise if lights run ahead)"
 
@@ -459,6 +472,9 @@ class GoveeColorApp(rumps.App):
     def _on_smoothing(self, s):
         self._set("smooth_time", round(s.value) / 100)
 
+    def _on_boost(self, s):
+        self._set("dark_boost", round(s.value) / 10)
+
     def _on_glow(self, s):
         self._set("min_glow", round(s.value) / 100)
 
@@ -483,6 +499,9 @@ class GoveeColorApp(rumps.App):
 
     def _on_room_brightness(self, s):
         self._set("room_brightness", round(s.value) / 100)
+
+    def _on_room_hold(self, s):
+        self._set("room_scene_hold", round(s.value / 5) * 5)
 
     def _on_room_fade(self, s):
         self._set("room_fade", round(s.value) / 10)

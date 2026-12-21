@@ -16,10 +16,12 @@ from .cync import BRIGHTNESS, COLOR, POWER, CyncError, Mesh, load_home
 from .effects import make_effect
 
 WARM = np.array([255, 120, 40], dtype=np.float32)
+SOFT_WHITE = np.array([255, 170, 90], dtype=np.float32)  # Scene Mood, when no color stands out
+SOFTENER = np.array([255, 200, 150], dtype=np.float32)   # mixed in to make colors gentler
 WHITE_TEMP, WHITE_LEVEL = 35, 80  # "white" after the TV lights stop, both 1..100
 
 
-SCREEN_MODES = ("mood", "left", "contrast", "dim")  # need the TV picture
+SCREEN_MODES = ("scene", "mood", "left", "contrast", "dim")  # need the TV picture
 FOLLOW_MODES = SCREEN_MODES + ("match",)            # "match" needs the TV lights instead
 
 
@@ -165,6 +167,113 @@ class SceneColors:
         return (outer, level), (mid, level)
 
 
+def soften(color, amount):
+    return vivid(color) * (1 - amount) + SOFTENER * amount
+
+
+class SceneMood:
+    """One calm look per scene, for the "scene" mode.
+
+    It remembers which hues have filled the last several seconds, and moves to a new look only
+    when that is clearly different, has settled, and the last change was long enough ago. Between
+    changes nothing moves.
+    """
+
+    def __init__(self):
+        self.mass = np.zeros(24)          # how much of each hue there has been lately
+        self.sums = np.zeros((24, 3))     # the same, as color * mass
+        self.weight = 0.0                 # how much has been seen (rises to 1)
+        self.bright = None                # recent brightness, 0..1
+        self.look = None                  # (color or None for no color, second color or None)
+        self.waiting = None               # [a different look, for how long]
+        self.since = float("inf")         # seconds since the last change; the first may be early
+        self.dim = None                   # the brightness the bulbs are set for
+        self.dim_since = 0.0
+
+    def update(self, center, zones, cfg, dt):
+        """The same shape as SceneColors.update."""
+        hold = max(5.0, float(cfg["room_scene_hold"]))
+        memory, settle = np.clip(hold / 7, 4, 20), np.clip(hold / 10, 3, 12)
+        dt = min(dt, 2.0)
+        self.since += dt
+        self.dim_since += dt
+        self._remember(zones, memory, dt)
+
+        new = self._pick(center == "second")
+        if self.look is None:
+            self.look = new
+        elif self._same(new, self.look):
+            self.waiting = None
+        elif self.waiting is None or not self._same(new, self.waiting[0]):
+            self.waiting = [new, 0.0]
+        else:
+            self.waiting = [new, self.waiting[1] + dt]
+            if self.waiting[1] >= settle and self.since >= hold:
+                self.look, self.waiting, self.since = new, None, 0.0
+
+        # Brightness barely moves, and only for a lasting difference.
+        if self.dim is None or (abs(self.bright - self.dim) > 0.3 and self.dim_since >= hold / 3):
+            self.dim, self.dim_since = self.bright, 0.0
+        level = float(cfg["room_brightness"]) * (0.75 + 0.25 * self.dim)
+
+        amount = float(np.clip(cfg["room_scene_softness"], 0, 1))
+        main, second = self.look
+        outer = SOFT_WHITE if main is None else soften(main, amount)
+        mid = outer
+        if center == "second" and second is not None:
+            mid = soften(second, amount)
+        elif center == "opposite" and main is not None:
+            mid = soften(turn_hue(main, 0.5), amount)
+        elif center == "warm":
+            mid = SOFT_WHITE
+        return (outer, level), (mid, level)
+
+    def _remember(self, zones, memory, dt):
+        peak = float(zones.max(axis=1).mean())
+        keep = float(np.exp(-dt / memory))
+        now = min(1.0, peak / 160)
+        self.bright = now if self.bright is None else self.bright * keep + now * (1 - keep)
+        if peak < 14:  # a black screen says nothing about color, so keep what came before
+            return
+        # Relative to the frame's own brightness, so an explosion counts no more than any frame.
+        chroma = np.ptp(zones, axis=1) / (peak * len(zones))
+        bins = np.round(hue_angle(zones) / (2 * np.pi) * 24).astype(int) % 24
+        mass, sums = np.zeros(24), np.zeros((24, 3))
+        np.add.at(mass, bins, chroma)
+        np.add.at(sums, bins, zones / peak * chroma[:, None])
+        self.mass = self.mass * keep + mass * (1 - keep)
+        self.sums = self.sums * keep + sums * (1 - keep)
+        self.weight = self.weight * keep + (1 - keep)
+
+    def _pick(self, want_second):
+        """The look that suits the last while. The current one gets the benefit of the doubt."""
+        if self.weight <= 0:
+            return None, None
+        shown, shown_second = self.look or (None, None)
+        total = self.mass.sum()
+        main = strongest_hue(HUES, self.mass, None if shown is None else float(hue_angle(shown)))
+        near = hue_gap(HUES, main) < 0.8
+        colorful, share = (0.25, 0.45) if shown is None else (0.18, 0.35)
+        if total / self.weight < colorful or self.mass[near].sum() < share * total:
+            return None, None
+        color = self.sums[near].sum(axis=0) / self.mass[near].sum()
+        second = None
+        if want_second:
+            far = np.where(hue_gap(HUES, main) > 1.0, self.mass, 0)
+            if far.sum() > 0:
+                hue = strongest_hue(HUES, far, None if shown_second is None
+                                    else float(hue_angle(shown_second)))
+                far = np.where(hue_gap(HUES, hue) < 0.8, far, 0)
+                if far.sum() > (0.3 if shown_second is None else 0.18) * total:
+                    second = vivid(self.sums.T @ far / far.sum() * 1000)
+        return vivid(color * 1000), second
+
+    @staticmethod
+    def _same(a, b):
+        return all((x is None) == (y is None) and (
+            x is None or hue_gap(hue_angle(x), hue_angle(y)) < 0.7) for x, y in zip(a, b))
+
+
 def chosen_color(value):
     """A color setting: [r, g, b], or {"white": 1..100} for the bulbs' real white (as an int)."""
     if isinstance(value, dict):
@@ -192,6 +301,7 @@ class RoomLights:
         self._seen = {}         # "screen" / "lights" -> (time, zones, sides), as last shown
         self._handing_back = False
         self._effect = None     # (name, effect, its clock)
+        self._base = None       # room_brightness, as of the last step
         self._engaged = False   # we've taken over the bulbs and haven't handed them back
         self._off_done = cfg["room_mode"] == "off"  # don't switch the lamp off at launch
         self._stopping = False
@@ -279,6 +389,8 @@ class RoomLights:
             zones = self._effect[1].render(self._effect[2], 36, cfg).astype(np.float32)
             return effect_colors(zones, cfg["room_center"], cfg)
         scene = self._scene(mode)
+        if scene and mode == "scene":
+            return picker.update(cfg["room_center"], scene[0], cfg, dt)
         return scene and picker.update(mode, cfg["room_center"], *scene, cfg, dt)
 
     def _run(self):
@@ -353,7 +465,7 @@ class RoomLights:
         center = str(cfg["room_center_name"]).lower()
         shown = {}    # light id -> (rgb, level) last sent
         current = {}  # light id -> [rgb, level] mid-fade
-        powered, picker = False, SceneColors()
+        powered, picker, repeat_at = False, None, None
         was_mode, mode_began = cfg["room_mode"], float("-inf")
         refreshed = last = time.monotonic()
         while not self._stopping:
@@ -363,9 +475,11 @@ class RoomLights:
                 return
             now = time.monotonic()
             dt, last = now - last, now
-            looks = self._looks(mode, picker, dt)
+            if picker is None or mode != was_mode:
+                picker = SceneMood() if mode == "scene" else SceneColors()
             if mode != was_mode:
                 was_mode, mode_began = mode, now
+            looks = self._looks(mode, picker, dt)
             if looks is None and mode in FOLLOW_MODES and not self._handing_back \
                     and now - mode_began < 6 and mesh.connected:
                 await asyncio.sleep(0.1)  # just picked: the TV picture takes a moment to start
@@ -383,10 +497,14 @@ class RoomLights:
                 powered = True
             # Repeat everything now and then: the mesh occasionally loses a command.
             again = now - refreshed > 15
+            if repeat_at and now >= repeat_at:  # a scene change just finished: make sure it stuck
+                again, repeat_at = True, None
             if again:
                 refreshed = now
             outer, mid = looks
-            await self._step(lights, center, outer, mid, current, shown, dt, again)
+            changed = await self._step(lights, center, outer, mid, current, shown, dt, again)
+            if mode == "scene" and changed and not again:
+                repeat_at = now + 1.5
             rate = max(0.5, min(4.0, float(cfg["room_updates_per_sec"])))
             end = now + 1 / rate
             await asyncio.sleep(0.15)  # don't flood the mesh while a color is being dragged
@@ -399,12 +517,16 @@ class RoomLights:
                                       "room_effect", "room_center")]
 
     async def _step(self, lights, center, outer, mid, current, shown, dt, again):
-        """Fade each bulb one step toward its color, sending only what changed."""
+        """Fade each bulb one step toward its color, sending only what changed. True if any did."""
         mode = self.cfg["room_mode"]
-        # Match keeps up with the TV lights; the other modes drift, at the Fade setting.
-        tau = {"match": 0.5, "color": 0.2}.get(mode) or max(0.1, float(self.cfg["room_fade"]))
+        # Match keeps up with the TV lights; scene changes take about 9 s; the other modes drift,
+        # at the Fade setting.
+        tau = {"match": 0.5, "color": 0.2, "scene": 4.5}.get(mode) or max(0.1, float(self.cfg["room_fade"]))
         gentle = mode not in ("match", "color")  # two stages, below, of half each
         a = 1.0 - float(np.exp(-dt / (tau / 2 if gentle else tau)))
+        base, was_base = float(self.cfg["room_brightness"]), self._base
+        self._base = base
+        rescale = base / was_base if mode == "scene" and was_base else 1.0  # slider: no slow fade
         colors, levels = [], []
         for light in lights:
             lid = light["id"]
@@ -415,6 +537,7 @@ class RoomLights:
                 start = WARM if color is None else color
                 was = (start, level, start, level)
             half, half_level, now_color, now_level = was
+            half_level, now_level = half_level * rescale, now_level * rescale
             if mode == "color" or isinstance(color, int) or (color is not None and isinstance(half, int)):
                 half = now_color = color  # picked colors change at once
             else:
@@ -451,6 +574,7 @@ class RoomLights:
             await self.mesh.send(lid, COLOR, command)
         for lid, pct in levels:
             await self.mesh.send(lid, BRIGHTNESS, [pct])
+        return bool(colors or levels)
 
     async def _release(self, lights, after):
         """Hand the bulbs back: to white, off, or as they are."""

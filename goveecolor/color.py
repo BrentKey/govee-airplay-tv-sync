@@ -134,12 +134,36 @@ class SpikeFilter:
         return self.state
 
 
+class DarkBoost:
+    """Lifts dark shows, like a camera's auto exposure, before saturation and gamma.
+
+    A show that's dark at the edges of the picture otherwise sits at Minimum Glow the whole
+    time, in dull colors. The boost rises over several seconds, so it follows the show rather
+    than each shot, and falls within a second, so a cut to a bright scene isn't too bright.
+    """
+
+    TARGET = 110  # the brightness (0-255) most of the picture's edge should reach
+
+    def __init__(self):
+        self.gain = 1.0
+
+    def update(self, colors, most, dt):
+        if most <= 1:
+            self.gain = 1.0
+            return colors
+        level = float(np.percentile(colors.max(axis=1), 75))
+        want = float(np.clip(self.TARGET / max(level, 1.0), 1.0, most))
+        tau = 8.0 if want > self.gain else 0.7
+        self.gain += (want - self.gain) * (1.0 - np.exp(-dt / tau))
+        return np.clip(colors * self.gain, 0, 255)
+
+
 class Glow:
     """Minimum glow for dark scenes (like Hyperion's "colored backlight", but hue-aware).
 
-    Zones darker than the floor are lifted to it, keeping their own hue. Zones that are
-    essentially black borrow the hue they had recently, so a dark scene keeps a dim version
-    of its colors instead of going grey or off.
+    Zones darker than the floor are lifted to it. They keep their own hue, blending toward the
+    hue they had recently as they get closer to black. (Blending, not switching: zones
+    hovering at the switch point used to flicker between two colors.)
     """
 
     WARM = np.array([255, 140, 60], dtype=np.float32)
@@ -153,17 +177,21 @@ class Glow:
         if self.memory is None or len(self.memory) != n:
             self.memory = np.tile(self.WARM, (n, 1))
         peak = colors.max(axis=1)
-        bright = peak > max(floor * 2, 24)
+        hues = colors / np.maximum(peak, 1e-3)[:, None]  # full-strength versions
+        # Learn even from dim zones (more from brighter ones), so a dark show's own colors
+        # replace the warm default.
         a = 1.0 - np.exp(-dt / self.memory_time)
-        self.memory[bright] += (colors[bright] - self.memory[bright]) * a
+        learn = np.clip((peak - 6) / 18, 0, 1)[:, None]
+        self.memory += (hues * 255 - self.memory) * a * learn
         if floor <= 0:
             return colors
         out = colors.copy()
         dark = peak < floor
         if dark.any():
-            base = np.where((peak[dark] > 12)[:, None], colors[dark], self.memory[dark])
-            bmax = np.maximum(base.max(axis=1, keepdims=True), 1e-3)
-            out[dark] = base / bmax * floor
+            own = np.clip((peak[dark] - 3) / 15, 0, 1)[:, None]
+            memory = self.memory[dark] / np.maximum(self.memory[dark].max(axis=1, keepdims=True), 1e-3)
+            base = own * hues[dark] + (1 - own) * memory
+            out[dark] = base / np.maximum(base.max(axis=1, keepdims=True), 1e-3) * floor
         return out
 
 

@@ -28,6 +28,7 @@ DEFAULT_CONFIG = {
     "fade_out_time": 1.5,       # sync: seconds for zones getting DARKER (slow fade into dark scenes)
     "max_brightness_change": 1.5,  # sync: max brightness change per second (1 = full range); 0 = off
     "spike_filter": 0.4,        # sync: damp one-frame flashes (0 = off, 0.7 = strong)
+    "dark_boost": 3.0,          # sync: lift dark shows up to this many times (1 = off)
     "min_glow": 0.06,           # sync: dark scenes keep at least this much light (0..0.3), in the scene's hue
     "blur": 0.15,               # blend neighbouring areas: 0 = sharp, 1 = whole strip one color
 
@@ -40,7 +41,7 @@ DEFAULT_CONFIG = {
 
     # ---- room lights (Cync color bulbs over Bluetooth; see goveecolor/room.py) ----
     "room_mode": "none",        # none (leave alone) | off | color | effect, or following the TV:
-                                # mood | left | contrast | match | dim
+                                # scene | mood | left | contrast | match | dim
     "room_last": "color",       # the mode On goes back to
     "room_color": {"white": 30},         # "color" mode: [r, g, b] or {"white": 1 warm .. 100 cool}
     "room_color_center": {"white": 30},  # the same, for the center bulb
@@ -49,6 +50,8 @@ DEFAULT_CONFIG = {
     "room_center": "same",      # center bulb in other modes: same | second | opposite | warm
     "room_center_name": "center",  # which bulb that is: any with this in its Cync name
     "room_brightness": 0.35,    # 0..1
+    "room_scene_hold": 45,      # "scene" mode: change at most this often, in seconds
+    "room_scene_softness": 0.25,  # "scene" mode: 0 = the scene's full color .. 1 = soft white
     "room_fade": 2.0,           # seconds to (mostly) settle on a new color
     "room_after": "white",      # when there is nothing to follow, or on quitting: white | off | keep
     "room_updates_per_sec": 2,  # lower it if the bulbs fall behind
@@ -70,7 +73,7 @@ DEFAULT_CONFIG = {
     "ble_segments": 15,         # sections the light exposes over Bluetooth (H6199: 15)
     "ble_color_mode": "segments",  # "segments" (per-section) | "02" | "0d" (whole strip one color)
     "ble_packets_per_sec": 40,  # Bluetooth send budget; lower it if the light stutters
-    "ble_group_tolerance": 18,  # sections within this color distance share one packet
+    "ble_group_tolerance": 18,  # sections within this color distance share one packet (less when dim)
     "device_ip": "",            # LAN only
     "gradient": True,           # LAN only: let the strip blend between zones
 }
